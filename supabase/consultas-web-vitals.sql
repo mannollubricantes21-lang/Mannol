@@ -87,8 +87,11 @@ order by metric, rating;
 select
   u.email,
   count(*) as muestras,
-  min(created_at)::date as primera,
-  max(created_at)::date as ultima
+  -- v5.42.1: calificado con w. — sin esto PostgreSQL da ERROR 42702
+  -- «column reference "created_at" is ambiguous» porque web_vitals Y
+  -- auth.users tienen created_at. Queremos la fecha de las MUESTRAS.
+  min(w.created_at)::date as primera,
+  max(w.created_at)::date as ultima
 from public.web_vitals w
 left join auth.users u on u.id = w.user_id
 group by u.email

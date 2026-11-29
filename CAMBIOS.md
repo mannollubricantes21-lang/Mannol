@@ -1,5 +1,27 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.42.1 (2026-11-28) — SQL: «created_at is ambiguous» en consultas-web-vitals
+
+> El usuario ejecutó `supabase/consultas-web-vitals.sql` en el SQL Editor
+> y la consulta 6 falló: `ERROR 42702: column reference "created_at" is
+> ambiguous`. Corrección de 2 líneas; sin cambios de código. Suite 447/447.
+
+- **La causa:** la consulta 6 (participación del equipo) une
+  `public.web_vitals` con `auth.users`, y **las dos tablas tienen
+  `created_at`** — el `min(created_at)`/`max(created_at)` sin prefijo no
+  sabe de cuál tomar y PostgreSQL rechaza la consulta.
+- **El arreglo:** calificado como `min(w.created_at)` / `max(w.created_at)`
+  — la fecha de las **muestras** de telemetría, que es lo que queríamos ver
+  (no la fecha de creación de la cuenta del usuario).
+- **Escaneado el resto:** las consultas 1-5 son de una sola tabla (sin
+  ambigüedad posible) y ningún otro `.sql` del proyecto tiene el mismo
+  patrón. Verificado además contra la BD real vía REST que `web_vitals`
+  existe y responde con todas las columnas que usa el archivo
+  (`metric, value, view, build, rating, created_at, user_id`).
+- **Para el usuario:** vuelve a copiar en el SQL Editor SOLO la consulta 6
+  (o el archivo completo) — ahora ejecuta sin error. Las consultas siguen
+  siendo de solo lectura; si ya habías pegado el archivo viejo, reemplázalo.
+
 ## v5.42.0 (2026-11-28) — Comisión en USD o MN · gestores separados · detalle de traspasos
 
 > Tres pedidos del usuario en uno: (1) poder poner la comisión del vendedor
