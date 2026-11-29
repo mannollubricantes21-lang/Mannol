@@ -2,8 +2,9 @@
 # .gitignore — MANNOL POS
 # =====================================================
 
-# Supabase config — ⚠️ CONTIENE CREDENCIALES — NUNCA COMMITAR
-js/supabase-config.js
+# js/supabase-config.js SÍ va en el repo: GitHub Pages lo sirve y solo lleva la
+# clave publishable (pública por diseño, protegida por RLS). NUNCA pongas ahí
+# service_role / sb_secret (hay un test que lo vigila).
 
 # Dependencias
 node_modules/

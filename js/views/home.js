@@ -560,6 +560,7 @@ export function mountHomeView(container, navigate) {
           <button class="drawer-item" data-menu="conexion">${icon("key", 18)}<span style="flex:1;text-align:left">Conexión de datos (Supabase)</span></button>
           <button class="drawer-item" data-menu="theme">${st.theme === "dark" ? icon("sun", 18) : icon("moon", 18)}<span style="flex:1;text-align:left">${st.theme === "dark" ? "Tema claro" : "Tema oscuro"}</span></button>
           ${canFs ? `<button class="drawer-item" data-menu="fullscreen">${icon("smartphone", 18)}<span style="flex:1;text-align:left">${document.fullscreenElement ? "Salir de pantalla completa" : "Pantalla completa (kiosko)"}</span></button>` : ""}
+          <button class="drawer-item" data-force-update type="button">${icon("refresh", 18)}<span style="flex:1;text-align:left">Buscar actualización</span></button>
           <p class="home-menu-version">${esc(APP_LABEL)}</p>
         </div>
       `,

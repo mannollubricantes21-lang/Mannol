@@ -6,7 +6,7 @@
 //    versión de la app y se registra como módulo ES (nada de "vNN" a mano).
 // =====================================================
 import { describe, it, expect, beforeEach } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 
@@ -60,12 +60,22 @@ describe("CACHE_VERSION derivado de la versión (v5.39.5)", () => {
   });
 });
 
-describe("credenciales fuera del repo (v5.39.5)", () => {
-  it("js/supabase-config.js ya no está en el índice de git", () => {
-    let out = "";
-    try {
-      out = execSync("git ls-files js/supabase-config.js", { cwd: ROOT, encoding: "utf8" }).trim();
-    } catch {}
-    expect(out).toBe("");
+describe("config de Supabase en el repo (v5.44)", () => {
+  // GitHub Pages sirve js/supabase-config.js directamente (no hay paso de build),
+  // así que DEBE estar en git. Lo que no puede haber es una clave privada.
+  it("js/supabase-config.js está en git y no está en .gitignore", () => {
+    let out = "js/supabase-config.js"; // sin .git (zip) basta con que el archivo exista
+    try { out = execSync("git ls-files js/supabase-config.js", { cwd: ROOT, stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch {}
+    expect(out).toBe("js/supabase-config.js");
+    expect(existsSync(resolve(ROOT, "js/supabase-config.js"))).toBe(true);
+    const ignore = readFileSync(resolve(ROOT, ".gitignore"), "utf8");
+    expect(ignore.split("\n").some((l) => l.trim() === "js/supabase-config.js")).toBe(false);
+  });
+
+  it("solo lleva la clave publishable/anon (nunca service_role ni sb_secret)", () => {
+    // se ignoran los comentarios (el archivo explica qué NO subir)
+    const cfg = readFileSync(resolve(ROOT, "js/supabase-config.js"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    expect(cfg).not.toMatch(/service_role|sb_secret_/);
+    expect(cfg).toMatch(/sb_publishable_|eyJ/);
   });
 });

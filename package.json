@@ -1,6 +1,6 @@
 {
   "name": "mannol-pos",
-  "version": "5.39.1",
+  "version": "5.44.0",
   "description": "MANNOL POS — Sistema de control de ventas y stock multi-almacén con Supabase",
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "lint": "eslint js/",
     "format": "prettier --write \"js/**/*.{js,css}\"",
     "format:check": "prettier --check \"js/**/*.{js,css}\"",
+    "bump": "node scripts/bump-version.mjs",
     "validate": "node -c js/app.js && node -c js/admin-app.js && node -c sw.js"
   },
   "keywords": [

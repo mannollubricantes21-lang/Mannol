@@ -22,6 +22,9 @@
 
 import { APP_VERSION, APP_BUILD } from "./js/version.js";
 
+// SW_STAMP lo actualiza scripts/bump-version.mjs: hace que sw.js cambie de bytes en cada
+// versión y todos los navegadores detecten el service worker nuevo.
+const SW_STAMP = "5.44.0";
 const CACHE_VERSION = `mannol-pos-${APP_VERSION}(${APP_BUILD})`;
 const DATA_CACHE = "mannol-pos-data-v1"; // respuestas de Supabase (se conserva entre versiones)
 const NAV_TIMEOUT_MS = 4000;
@@ -118,7 +121,9 @@ self.addEventListener("install", (event) => {
   // Use allSettled to tolerate 404s (e.g. supabase-config.js doesn't exist by default)
   event.waitUntil(
     caches.open(CACHE_VERSION).then((cache) =>
-      Promise.allSettled(STATIC_ASSETS.map((url) => cache.add(url)))
+      // v5.44: cache:"reload" salta la caché HTTP (GitHub Pages sirve con max-age=600):
+      // sin esto el SW nuevo podía guardar archivos VIEJOS bajo la versión nueva.
+      Promise.allSettled(STATIC_ASSETS.map((url) => cache.add(new Request(url, { cache: "reload" }))))
     )
   );
   // v5.17: SIN skipWaiting automático. Antes el SW nuevo tomaba el control
