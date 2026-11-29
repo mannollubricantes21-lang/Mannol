@@ -199,15 +199,20 @@ export function mountAdminView(container, navigateOrUser) {
       </div>
       <div style="display:flex;gap:0.375rem;flex-shrink:0">
         <button class="btn btn-primary btn-sm" data-quick-approve="${esc(r.id)}">${icon("check", 14)} Aprobar</button>
-        <button class="btn btn-outline btn-sm" data-banner-view>Ver</button>
+        <button class="btn btn-outline btn-sm" data-banner-view>Ver detalle</button>
         <button class="btn btn-ghost btn-sm" data-banner-dismiss>✕</button>
       </div>
     `;
-    banner.querySelector("[data-banner-view]").addEventListener("click", () => {
+    banner.querySelector("[data-banner-view]").addEventListener("click", async () => {
       banner.remove();
       activeTab = "transfers";
       render();
       renderTabContent();
+      // v5.42.0: «Ver detalle» abre el detalle completo de ESA solicitud
+      try {
+        const whs = await listWarehouses();
+        openRequestDetailModal(r, whs, () => { if (activeTab === "transfers") renderTabContent(); });
+      } catch {}
     });
     banner.querySelector("[data-banner-dismiss]").addEventListener("click", () => banner.remove());
     wireQuickRequestButtons(banner, () => {
@@ -229,6 +234,72 @@ export function mountAdminView(container, navigateOrUser) {
         });
       }
     } catch {}
+  }
+
+  // ===== v5.42.0: detalle completo de una solicitud de traspaso =====
+  // De dónde para dónde es, qué producto y cuánto, quién la pidió, nota,
+  // stock actual en origen y destino, y aprobar/rechazar desde el mismo
+  // modal (aprobar mueve el stock: sale del origen, entra al destino).
+  async function openRequestDetailModal(r, whs, onDone = null) {
+    if (!r) return;
+    const whMapD = new Map((whs || []).map((w) => [w.id, w]));
+    const fromWh = whMapD.get(r.fromWarehouseId);
+    const toWh = whMapD.get(r.toWarehouseId);
+    // Stock actual del producto pedido (en vivo; en demo devuelve vacío)
+    let stockRows = "";
+    try {
+      const stock = await listStockForProductInAllWarehouses(r.productId);
+      const q = (id) => { const s = stock.find((x) => x.warehouseId === id); return s ? s.quantity : null; };
+      const stRow = (label, wh, val) => `
+        <div style="display:flex;justify-content:space-between;gap:0.5rem;padding:0.375rem 0;border-bottom:1px solid var(--border)">
+          <span class="text-sm">${label}${wh?.name ? ` · <strong>${esc(wh.name)}</strong>${wh.code ? ` (${esc(wh.code)})` : ""}` : ""}</span>
+          <span class="text-sm font-bold" style="white-space:nowrap">${val === null ? '<span class="text-muted">—</span>' : `${val} u`}</span>
+        </div>`;
+      stockRows = stRow("Hay ahora en el origen", fromWh, q(r.fromWarehouseId)) + stRow("Hay ahora en el destino", toWh, q(r.toWarehouseId));
+    } catch { stockRows = ""; }
+    const stBadge = { PENDIENTE: 'badge-warning', APROBADA: 'badge-accent', RECHAZADA: 'badge-danger', CANCELADA: 'badge-outline' }[r.status] || '';
+    const stLabel = { PENDIENTE: 'Pendiente', APROBADA: 'Aprobada', RECHAZADA: 'Rechazada', CANCELADA: 'Cancelada' }[r.status] || r.status;
+    const line = (k, v) => `<div style="display:flex;justify-content:space-between;gap:0.75rem;padding:0.375rem 0;border-bottom:1px solid var(--border)"><span class="text-xs text-muted" style="white-space:nowrap">${k}</span><span class="text-sm" style="text-align:right">${v}</span></div>`;
+    const body = `
+      <div style="display:flex;flex-direction:column;gap:0.75rem">
+        ${r.code ? `<div class="text-xs text-muted">Solicitud <strong>${esc(r.code)}</strong></div>` : ""}
+        <div class="text-lg font-bold" style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">${esc(r.productName || "—")} <span class="badge badge-outline">${r.quantity} u</span> <span class="badge ${stBadge}">${stLabel}</span></div>
+        <div class="card" style="padding:0.625rem 0.75rem">
+          ${line("De (se retira)", fromWh ? `<strong>${esc(fromWh.name)}</strong>${fromWh.code ? ` <span class="text-muted">· ${esc(fromWh.code)}</span>` : ""}` : '<span class="text-muted">—</span>')}
+          ${line("Para (se entrega)", toWh ? `<strong>${esc(toWh.name)}</strong>${toWh.code ? ` <span class="text-muted">· ${esc(toWh.code)}</span>` : ""}` : '<span class="text-muted">—</span>')}
+          ${line("Pedida por", esc(r.requestedByName || "—"))}
+          ${line("Fecha", r.createdAt ? `${formatDate(r.createdAt)} · ${new Date(r.createdAt).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}` : "—")}
+          ${r.note ? line("Nota", `“${esc(r.note)}”`) : ""}
+          ${r.resolvedAt ? line("Resuelta", `${formatDate(r.resolvedAt)}${r.resolvedByName ? ` por ${esc(r.resolvedByName)}` : ""}`) : ""}
+        </div>
+        ${stockRows ? `<div class="card" style="padding:0.625rem 0.75rem"><div class="text-xs text-muted" style="margin-bottom:0.25rem">Stock de este producto ahora mismo</div>${stockRows}</div>` : ""}
+        ${r.status === "PENDIENTE" ? `<p class="text-xs text-muted" style="margin:0">${icon("info", 12)} Al aprobar se descuenta del origen y se suma al destino automáticamente.</p>` : ""}
+      </div>`;
+    const close = showModal({
+      title: "Detalle del traspaso",
+      body,
+      footer: r.status === "PENDIENTE"
+        ? `<button class="btn btn-outline" data-trd-close type="button">Cerrar</button>
+           <button class="btn btn-outline text-danger" data-trd-reject type="button">Rechazar</button>
+           <button class="btn btn-primary" data-trd-approve type="button">${icon("check", 14)} Aprobar</button>`
+        : `<button class="btn btn-outline" data-trd-close type="button">Cerrar</button>`,
+    });
+    const ov = [...document.querySelectorAll("#modal-container .modal-overlay")].pop();
+    if (!ov) return close;
+    ov.querySelector("[data-trd-close]")?.addEventListener("click", () => close());
+    const act = async (status, okMsg) => {
+      try {
+        await setTransferRequestStatus(r.id, status, user);
+        toast(okMsg, status === "APROBADA" ? "success" : "info");
+        close();
+        onDone?.();
+      } catch (err) {
+        toast("Error: " + (err.message || "desconocido"), "error");
+      }
+    };
+    ov.querySelector("[data-trd-approve]")?.addEventListener("click", () => confirmDialog(`¿Aprobar ${r.quantity} u de ${r.productName || "este producto"}? Se moverá el stock del origen al destino.`, () => act("APROBADA", "Solicitud aprobada · stock movido")));
+    ov.querySelector("[data-trd-reject]")?.addEventListener("click", () => confirmDialog("¿Rechazar esta solicitud? No se moverá stock.", () => act("RECHAZADA", "Solicitud rechazada")));
+    return close;
   }
 
   subscribeTransferRequests((items) => {
@@ -289,7 +360,7 @@ export function mountAdminView(container, navigateOrUser) {
     const from = whMap.get(r.fromWarehouseId)?.name || r.fromWarehouseName || "origen";
     const to = whMap.get(r.toWarehouseId)?.name || r.toWarehouseName || "destino";
     return `
-      <div class="quick-req">
+      <div class="quick-req" data-dash-req="${esc(r.id)}" role="button" tabindex="0" title="Toca para ver el detalle completo" style="cursor:pointer">
         <div style="min-width:0;flex:1">
           <div class="text-sm font-semibold truncate">${esc(r.productName || "—")} · <strong>${r.quantity}</strong> u</div>
           <div class="text-xs text-muted truncate">${esc(from)} → ${esc(to)} · ${esc(r.requestedByName || "empleado")} · ${formatDate(r.createdAt)}</div>
@@ -325,6 +396,23 @@ export function mountAdminView(container, navigateOrUser) {
           </div>
         </div>`;
       wireQuickRequestButtons(host, () => fillDashRequests(host, gen));
+      // v5.42.0: tocar la fila abre el detalle completo de la solicitud
+      const openDashDetail = (id) => {
+        const r = pend.find((x) => x.id === id);
+        if (r) openRequestDetailModal(r, whs, () => fillDashRequests(host, gen));
+      };
+      host.querySelectorAll("[data-dash-req]").forEach((row) => {
+        row.addEventListener("click", (e) => {
+          if (e.target.closest("[data-quick-approve], [data-quick-reject]")) return;
+          openDashDetail(row.dataset.dashReq);
+        });
+        row.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          if (e.target.closest("[data-quick-approve], [data-quick-reject]")) return;
+          e.preventDefault();
+          openDashDetail(row.dataset.dashReq);
+        });
+      });
     } catch {}
   }
 
@@ -3252,7 +3340,7 @@ export function mountAdminView(container, navigateOrUser) {
                     const stBadge = { PENDIENTE: 'badge-warning', APROBADA: 'badge-accent', RECHAZADA: 'badge-danger', CANCELADA: 'badge-outline' }[r.status] || '';
                     const stLabel = { PENDIENTE: 'Pendiente', APROBADA: 'Aprobada', RECHAZADA: 'Rechazada', CANCELADA: 'Cancelada' }[r.status] || r.status;
                     return `
-                      <div class="req-card req-${esc(String(r.status || '').toLowerCase())}" data-request-row>
+                      <div class="req-card req-${esc(String(r.status || '').toLowerCase())}" data-request-row data-request-detail="${esc(r.id)}" role="button" tabindex="0" title="Toca para ver el detalle completo" style="cursor:pointer">
                         <div class="req-head">
                           <div class="req-title">${esc(r.productName || '—')} <span class="req-qty">· ${r.quantity} u</span></div>
                           <span class="badge ${stBadge} req-status">${stLabel}</span>
@@ -3455,6 +3543,24 @@ export function mountAdminView(container, navigateOrUser) {
               toast("Error: " + (err.message || "desconocido"), "error");
             }
           });
+        });
+      });
+
+      // v5.42.0: tocar la tarjeta abre el detalle completo de la solicitud
+      content.querySelectorAll("[data-request-detail]").forEach((card) => {
+        const open = () => {
+          const r = requests.find((x) => x.id === card.dataset.requestDetail);
+          if (r) openRequestDetailModal(r, warehouses, () => mountTransfersPanel(content, tabGeneration));
+        };
+        card.addEventListener("click", (e) => {
+          if (e.target.closest("[data-approve-request], [data-reject-request]")) return;
+          open();
+        });
+        card.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          if (e.target.closest("[data-approve-request], [data-reject-request]")) return;
+          e.preventDefault();
+          open();
         });
       });
     });
@@ -5273,7 +5379,9 @@ export function mountAdminView(container, navigateOrUser) {
 
     function ruleCardHtml() {
       // v5.30.0: siempre por venta (ya no hay comisión por producto)
+      // v5.42.0: los montos pueden ir en USD o en MN (selector de moneda)
       const r = { ...vRule, enabled: true };
+      const cur = r.currency || "USD";
       return `
         <div class="card" id="vrule-card">
           <div class="card-header"><h3 class="card-title">${icon("wallet", 16)} Cuánto gana el vendedor por cada venta</h3></div>
@@ -5281,11 +5389,17 @@ export function mountAdminView(container, navigateOrUser) {
             <input type="checkbox" id="vr-enabled" checked hidden />
             <p class="text-sm" style="margin:0">Se paga <strong>por venta</strong>, igual en ventas normales y por caja.</p>
             <div class="vrule-grid" ${r.enabled ? "" : 'style="opacity:.5"'}>
-              <div><label class="label label-xs" for="vr-threshold">Venta desde (USD)</label><input class="input" id="vr-threshold" inputmode="decimal" value="${r.threshold}" ${r.enabled ? "" : "disabled"} /></div>
-              <div><label class="label label-xs" for="vr-above">Gana (USD)</label><input class="input" id="vr-above" inputmode="decimal" value="${r.above}" ${r.enabled ? "" : "disabled"} /></div>
-              <div><label class="label label-xs" for="vr-below">Si es menos, gana (USD)</label><input class="input" id="vr-below" inputmode="decimal" value="${r.below}" ${r.enabled ? "" : "disabled"} /></div>
+              <div><label class="label label-xs" for="vr-currency">Moneda</label>
+                <select class="select" id="vr-currency" ${r.enabled ? "" : "disabled"} aria-label="Moneda de la comisión">
+                  <option value="USD"${cur === "USD" ? " selected" : ""}>USD</option>
+                  <option value="MN"${cur === "MN" ? " selected" : ""}>MN</option>
+                </select>
+              </div>
+              <div><label class="label label-xs" for="vr-threshold">Venta desde</label><input class="input" id="vr-threshold" inputmode="decimal" value="${r.threshold}" ${r.enabled ? "" : "disabled"} /></div>
+              <div><label class="label label-xs" for="vr-above">Gana</label><input class="input" id="vr-above" inputmode="decimal" value="${r.above}" ${r.enabled ? "" : "disabled"} /></div>
+              <div><label class="label label-xs" for="vr-below">Si es menos, gana</label><input class="input" id="vr-below" inputmode="decimal" value="${r.below}" ${r.enabled ? "" : "disabled"} /></div>
             </div>
-            <p class="text-xs text-muted" style="margin:0" id="vr-label">${esc(vendorRuleLabel(r))}. Vale para ventas al detalle, aunque lleve 3 o 4 pomos. Las ventas <strong>por caja</strong> pagan lo que pongas en «Venta mayorista» (si lo dejas vacío, esta regla). Cargadores y similares: su comisión propia. ${r.enabled ? "" : "Apagado: el vendedor gana el monto de cada producto."}</p>
+            <p class="text-xs text-muted" style="margin:0" id="vr-label">${esc(vendorRuleLabel(r))}. Los 3 montos van en <strong>${esc(cur)}</strong>. Vale para ventas al detalle, aunque lleve 3 o 4 pomos. Las ventas <strong>por caja</strong> pagan lo que pongas en «Venta mayorista» (si lo dejas vacío, esta regla). Cargadores y similares: su comisión propia (ahí también eliges USD o MN). ${r.enabled ? "" : "Apagado: el vendedor gana el monto de cada producto."}</p>
             <div><button class="btn btn-primary btn-sm" id="vr-save">${icon("save", 14)} Guardar regla</button></div>
           </div>
         </div>`;
@@ -5296,11 +5410,13 @@ export function mountAdminView(container, navigateOrUser) {
       if (!card) return;
       const read = () => normalizeVendorRule({
         enabled: card.querySelector("#vr-enabled").checked,
+        currency: card.querySelector("#vr-currency").value,
         threshold: card.querySelector("#vr-threshold").value,
         above: card.querySelector("#vr-above").value,
         below: card.querySelector("#vr-below").value,
       });
       card.querySelector("#vr-enabled").addEventListener("change", () => { vRule = read(); render(); });
+      card.querySelector("#vr-currency").addEventListener("change", () => { vRule = read(); render(); });
       card.querySelector("#vr-save").addEventListener("click", async () => {
         const r = read();
         try {

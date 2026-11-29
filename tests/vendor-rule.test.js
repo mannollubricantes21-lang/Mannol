@@ -17,7 +17,7 @@ describe("regla por venta", () => {
   });
   it("normaliza texto y valores raros", () => {
     expect(normalizeVendorRule('{"threshold":"30","above":"1,5","below":-1}'))
-      .toEqual({ enabled: true, threshold: 30, above: 1.5, below: DEFAULT_VENDOR_RULE.below });
+      .toEqual({ enabled: true, threshold: 30, above: 1.5, below: DEFAULT_VENDOR_RULE.below, currency: "USD" }); // v5.42.0: USD por defecto
   });
   it("una venta con 4 pomos cobra UNA vez, en el 1.er ítem", () => {
     const items = [

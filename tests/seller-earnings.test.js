@@ -146,9 +146,9 @@ describe("tarjeta «Lo que llevas ganado»", () => {
     const el = mount(renderSellerEarningsCard(cur, prev));
     expect(el.querySelector(".card-title").textContent).toContain("Lo que llevas ganado");
     expect(el.querySelector(".earn-month").textContent).toBe("noviembre");
-    expect(el.querySelector(".earn-amount").textContent).toBe("₱200.00");
-    expect(el.textContent).toContain("Hoy: ₱200.00 · 1 venta");
-    expect(el.querySelector(".earn-prev").textContent).toContain("Mes pasado (octubre): ₱300.00");
+    expect(el.querySelector(".earn-amount").textContent).toBe("MN 200.00");
+    expect(el.textContent).toContain("Hoy: MN 200.00 · 1 venta");
+    expect(el.querySelector(".earn-prev").textContent).toContain("Mes pasado (octubre): MN 300.00");
     expect(el.querySelectorAll(".earn-det-list li")).toHaveLength(1);
     expect(el.querySelector(".earn-today-pill")).toBeNull();
   });
@@ -164,7 +164,7 @@ describe("tarjeta «Lo que llevas ganado»", () => {
     expect(blocks[1].textContent).toContain("Luis");
     expect(blocks[1].classList.contains("is-today")).toBe(true);
     expect(blocks[1].querySelector(".earn-today-pill")).toBeTruthy();
-    expect(blocks[1].querySelector(".earn-amount").textContent).toBe("₱100.00");
+    expect(blocks[1].querySelector(".earn-amount").textContent).toBe("MN 100.00");
     expect(el.textContent).toContain("Cada venta cuenta para quien trabaja ese día");
     expect(el.textContent).toContain("cargando…");
   });
@@ -173,7 +173,7 @@ describe("tarjeta «Lo que llevas ganado»", () => {
     const cur = computeSellerEarnings([sale(at(2026, 11, 20, 9), [{ quantity: 2, name: "X" }])], { now: NOW });
     const el = mount(renderSellerEarningsCard(cur, null));
     expect(el.querySelector(".earn-hint")).toBeTruthy();
-    expect(el.querySelector(".earn-amount").textContent).toBe("₱0.00");
+    expect(el.querySelector(".earn-amount").textContent).toBe("USD 0.00");
   });
 
   it("los nombres se escapan (sin HTML inyectado)", () => {
@@ -190,21 +190,22 @@ describe("tarjeta «Lo que llevas ganado»", () => {
       sale(at(2026, 11, 19, 9), [oil(2)], { status: "PENDIENTE" }),
     ], { now: NOW });
     const el = mount(renderSellerEarningsCard(cur, null));
-    expect(el.querySelector(".earn-amount").textContent).toBe("₱100.00");
+    expect(el.querySelector(".earn-amount").textContent).toBe("MN 100.00");
     expect(el.querySelector(".earn-queued").textContent).toContain("Incluye 1 venta por subir");
-    expect(el.querySelector(".earn-pending").textContent).toContain("+ ₱200.00 por confirmar (1 venta)");
+    expect(el.querySelector(".earn-pending").textContent).toContain("+ MN 200.00 por confirmar (1 venta)");
   });
 
-  it("una venta pendiente sin comisión no muestra «+ ₱0.00 por confirmar»", () => {
+  it("una venta pendiente sin comisión no muestra línea «por confirmar»", () => {
     const cur = computeSellerEarnings([sale(at(2026, 11, 19, 9), [{ quantity: 2, name: "X", vendorCommission: 0 }], { status: "PENDIENTE" })], { now: NOW });
     const el = mount(renderSellerEarningsCard(cur, null));
     expect(el.querySelector(".earn-pending")).toBeNull();
   });
 
-  it("formato de importes: MN por defecto, USD aparte", () => {
-    expect(moneyPair(0, 0)).toBe("₱0.00");
-    expect(moneyPair(3, 0)).toBe("$3.00");
-    expect(moneyPair(3, 1250)).toBe("₱1,250.00 + $3.00");
+  it("formato de importes: USD primero con etiqueta, MN aparte, sin ₱ (v5.41.1)", () => {
+    expect(moneyPair(0, 0)).toBe("USD 0.00");
+    expect(moneyPair(3, 0)).toBe("USD 3.00"); // sin placeholder ₱0.00
+    expect(moneyPair(3, 1250)).toBe("USD 3.00 + MN 1,250.00");
+    expect(moneyPair(0, 1250)).toBe("MN 1,250.00");
   });
 });
 

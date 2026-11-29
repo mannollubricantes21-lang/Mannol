@@ -5,8 +5,13 @@
 import { getStore } from "../store.js";
 import { listManagerCommissions, markManagerCommissionPaid } from "../db.js";
 import { formatMoney, formatPeriod, formatDate, skeletonStatCard, skeletonRow } from "../currency.js";
+import { moneyPair } from "../seller-earnings.js";
 import { toast, icon, esc } from "../ui.js";
 import { exportToCSV } from "../csv-export.js";
+
+// v5.42.0: montos con etiqueta de moneda explícita (fuera ₱/$), igual que
+// las ganancias del vendedor: "USD 3.00" · "MN 1,250.00"
+const amt = (v, c) => `${c} ${formatMoney(v, c).replace(/^[₱$€]/, "")}`;
 
 export function mountCommissionsView(container, navigate) {
   const store = getStore();
@@ -59,18 +64,18 @@ export function mountCommissionsView(container, navigate) {
         <div class="grid md:grid-cols-3 gap-3">
           <div class="stat-card">
             <div class="stat-label">${icon("wallet", 14)} Total comisiones</div>
-            <div class="stat-value">${formatMoney(totalUSD, "USD")}</div>
-            <div class="stat-sub">${formatMoney(totalMN, "MN")} · ${records.length} gestores</div>
+            <div class="stat-value">${moneyPair(totalUSD, totalMN)}</div>
+            <div class="stat-sub">${records.length} gestores</div>
           </div>
           <div class="stat-card">
             <div class="stat-label" style="color:var(--accent)">${icon("check", 14)} Pagadas</div>
-            <div class="stat-value text-accent">${formatMoney(paidUSD, "USD")}</div>
-            <div class="stat-sub">${formatMoney(paidMN, "MN")} · ${records.filter((r) => r.paid).length} gestores</div>
+            <div class="stat-value text-accent">${moneyPair(paidUSD, paidMN)}</div>
+            <div class="stat-sub">${records.filter((r) => r.paid).length} gestores</div>
           </div>
           <div class="stat-card">
             <div class="stat-label" style="color:var(--warning)">${icon("clock", 14)} Pendientes</div>
-            <div class="stat-value text-warning">${formatMoney(pendingUSD, "USD")}</div>
-            <div class="stat-sub">${formatMoney(pendingMN, "MN")} · ${records.filter((r) => !r.paid).length} gestores</div>
+            <div class="stat-value text-warning">${moneyPair(pendingUSD, pendingMN)}</div>
+            <div class="stat-sub">${records.filter((r) => !r.paid).length} gestores</div>
           </div>
         </div>
         `}
@@ -96,7 +101,7 @@ export function mountCommissionsView(container, navigate) {
                     const typeLabel = r.managerType === "LOCAL" ? `Local · ${esc(r.warehouseName || '—')}` : "Referidor";
                     const commTypeLabel = (r.commissionType || "PERCENT") === "PERCENT"
                       ? `${r.commission}% (por caja: % del producto)`
-                      : `${formatMoney(r.commission, r.commissionCurrency || "USD")} por venta`;
+                      : `${amt(r.commission, r.commissionCurrency || "USD")} por venta`;
                     return `
                     <tr>
                       <td class="font-medium">
@@ -117,26 +122,24 @@ export function mountCommissionsView(container, navigate) {
                       </td>
                       <td class="text-center">${r.totalUnits}</td>
                       <td class="text-right">
-                        <div>${formatMoney(r.totalSales, "USD")}</div>
+                        <div>${amt(r.totalSales, "USD")}</div>
                         ${r.weekendAmount > 0 ? `
                           <div class="text-xs" style="margin-top:0.125rem;display:flex;align-items:center;justify-content:flex-end;gap:0.25rem;color:var(--warning);font-weight:600">
                             ${icon("calendar", 10)}
-                            <span>Fin de semana: ${formatMoney(r.weekendAmount, "USD")}</span>
+                            <span>Fin de semana: ${amt(r.weekendAmount, "USD")}</span>
                           </div>
                         ` : ''}
                       </td>
                       <td class="text-right" style="background: color-mix(in oklab, var(--accent-mn) 4%, transparent)">
                         <span style="display:inline-flex;align-items:center;gap:0.25rem;font-weight:700;color:var(--accent-mn)">
-                          <span style="font-size:0.875rem;line-height:1">₱</span>
-                          ${formatMoney(r.amountMN, "MN")}
+                          ${amt(r.amountMN, "MN")}
                         </span>
                       </td>
                       <td class="text-right" style="background: color-mix(in oklab, var(--accent-usd) 4%, transparent)">
                         <span style="display:inline-flex;align-items:center;gap:0.25rem;font-weight:700;color:var(--accent-usd)">
-                          <span style="font-size:0.875rem;line-height:1">$</span>
-                          ${formatMoney(r.amountUSD, "USD")}
+                          ${amt(r.amountUSD, "USD")}
                         </span>
-                        ${r.wholesaleCount ? `<div class="gc-split">Normales ${formatMoney(r.retailUSD || 0, "USD")} (${r.retailCount || 0}) · Caja ${formatMoney(r.wholesaleUSD || 0, "USD")} (${r.wholesaleCount})</div>` : ""}
+                        ${r.wholesaleCount ? `<div class="gc-split">Normales ${amt(r.retailUSD || 0, "USD")} (${r.retailCount || 0}) · Caja ${amt(r.wholesaleUSD || 0, "USD")} (${r.wholesaleCount})</div>` : ""}
                       </td>
                       <td class="text-center">
                         ${r.paid ? `<span class="badge badge-accent">${icon("check", 12)} Pagada</span>` : `<span class="badge badge-warning">${icon("clock", 12)} Pendiente</span>`}
@@ -152,18 +155,13 @@ export function mountCommissionsView(container, navigate) {
                 <tfoot>
                   <tr style="background:var(--bg-soft);font-weight:700">
                     <td colspan="4">Totales</td>
-                    <td class="text-right">${formatMoney(totalUSD + totalMN * (getStore().getState().rates["MN"]?.rateUSD || (1/320)), "USD")}</td>
+                    <!-- v5.42.0: USD y MN por separado (antes se fundían a USD con conversión) -->
+                    <td class="text-right"></td>
                     <td class="text-right" style="background: color-mix(in oklab, var(--accent-mn) 8%, transparent);color:var(--accent-mn)">
-                      <span style="display:inline-flex;align-items:center;gap:0.25rem">
-                        <span>₱</span>
-                        ${formatMoney(totalMN, "MN")}
-                      </span>
+                      ${amt(totalMN, "MN")}
                     </td>
                     <td class="text-right" style="background: color-mix(in oklab, var(--accent-usd) 8%, transparent);color:var(--accent-usd)">
-                      <span style="display:inline-flex;align-items:center;gap:0.25rem">
-                        <span>$</span>
-                        ${formatMoney(totalUSD, "USD")}
-                      </span>
+                      ${amt(totalUSD, "USD")}
                     </td>
                     <td colspan="${isAdmin ? '2' : '1'}"></td>
                   </tr>

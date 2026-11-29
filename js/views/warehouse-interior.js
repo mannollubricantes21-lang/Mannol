@@ -6,7 +6,7 @@
 import { getStore } from "../store.js";
 import { hasPersistedSupabaseSession } from "../supabase.js";
 import { subscribeSales, subscribeStock, listProducts, listWarehouses, listAllStockAcrossWarehouses, listStockForProductInAllWarehouses, createTransferRequest, listTransferRequests, saveDailyClosure, listDailyClosures, listSalesInRange } from "../db.js";
-import { computeSellerEarnings, renderSellerEarningsCard, monthRange } from "../seller-earnings.js";
+import { computeSellerEarnings, renderSellerEarningsCard, monthRange, saleVendorCommission, moneyPair } from "../seller-earnings.js";
 import { vendorRuleLabel } from "../vendor-rule.js";
 import { wholesaleShortages } from "../wholesale-config.js";
 import { computeClosureStats, closureDateKey, validateTransferRequest, buildClosureShareText, suggestRestock, buildRestockText, computeCashCount, cashDiffLabel, CASH_CURRENCIES } from "../sales-stats.js";
@@ -216,6 +216,11 @@ export function mountWarehouseInterior(container, navigate) {
       byCurrency: { USD: { count: 0, amount: 0 }, MN: { count: 0, amount: 0 }, EUR: { count: 0, amount: 0 }, TRANSFERENCIA: { count: 0, amount: 0 } },
       unitsSold: 0,
       totalUSD: 0,
+      // v5.41.0: lo que gana el vendedor del almacén en el período — sustituye
+      // al «ticket promedio». Misma base que las demás cifras del resumen:
+      // ventas COMPLETADAS del período, comisión configurada al vender.
+      earnUSD: 0,
+      earnMN: 0,
     };
     for (const s of salesList) {
       // v5.35.0: cada moneda en SU moneda (antes, una venta en MN o EUR sumaba
@@ -232,8 +237,17 @@ export function mountWarehouseInterior(container, navigate) {
         if (stats.byCurrency[curr]) { stats.byCurrency[curr].count++; stats.byCurrency[curr].amount += s.totalAmount; }
         stats.totalUSD += s.totalAmount;
       }
+      // v5.41.0: comisión del vendedor de esta venta (por producto, por venta
+      // o por caja — el mismo cálculo de la tarjeta mensual de ganancias)
+      const vc = saleVendorCommission(s);
+      stats.earnUSD += vc.usd;
+      stats.earnMN += vc.mn;
       for (const item of s.items) stats.unitsSold += item.quantity;
     }
+    // redondeo una sola vez para evitar arrastre de decimales
+    const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+    stats.earnUSD = r2(stats.earnUSD);
+    stats.earnMN = r2(stats.earnMN);
     return stats;
   }
 
@@ -338,7 +352,7 @@ export function mountWarehouseInterior(container, navigate) {
             <div class="wi2-sum-side">
               <span><strong>${stats.count}</strong> venta${stats.count === 1 ? "" : "s"}</span>
               <span><strong>${stats.unitsSold}</strong> unidades</span>
-              <span>ticket <strong>${formatMoney(stats.count > 0 ? stats.totalUSD / stats.count : 0, "USD")}</strong></span>
+              <span>gana el vendedor <strong>${moneyPair(stats.earnUSD, stats.earnMN)}</strong></span>
             </div>
           </div>
           ${activeCurrs.length > 0 ? `

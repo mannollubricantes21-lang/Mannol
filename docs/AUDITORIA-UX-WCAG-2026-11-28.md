@@ -222,3 +222,28 @@ Ctrl+K → escribir → Enter navega y cierra, Escape cierra; axe **0
 violaciones** con la paleta abierta (`a11y-reports/axe-08-b3-search.json`),
 suite 418/418 (+6 tests de B3 en `tests/b3-ui.test.js`). Report de
 verificación en `scripts/verificar-b3.sh`.
+
+---
+
+**Etapa C aplicada (v5.40.0):** la métrica que este documento marcó como
+pendiente («no hay datos de campo… medir p75 LCP/INP/CLS reales») ya está
+instrumentada: `js/telemetry.js` mide con PerformanceObserver y sube a
+`public.web_vitals` (solo con sesión iniciada; RLS en `instalar.sql` §v5.40).
+Panel «Rendimiento (velocidad real)» para admins en el menú de home con los
+umbrales CWV. Pipeline verificado en navegador (4 muestras en 65 s). Consultas
+de análisis para el sprint de optimización: `supabase/consultas-web-vitals.sql`.
+La decisión de QUÉ optimizar sigue esperando 1-2 semanas de datos reales —
+según el propio criterio de este documento.
+
+**Cierre P2-8 (v5.40.1):** lo automatizable quedó cubierto y con test de
+regresión (`tests/p2-8-toast-live.test.js`): `#toast-container` declara
+`role="status"` + `aria-live="polite"` (endurecido desde solo `aria-live`),
+el texto del toast entra en la región y se retira solo, y el contrato del
+error global queda documentado en test — los rechazos por `unhandledrejection`
+se graban en el anillo SIN toastear (evita tormentas de avisos con la red
+offline; los toasts quedan para acciones iniciadas por el usuario). El
+anuncio real con lector de pantalla ya tiene protocolo de ~10 min para el
+dueño del negocio: `docs/protocolo-lector-pantalla.md` (VoiceOver/TalkBack/
+NVDA, 6 comprobaciones con anuncios esperados y tabla de registro). P2-8
+queda ABIERTO SOLO en su parte manual hasta ejecutar ese protocolo; todo lo
+demás del documento está aplicado y verificado.

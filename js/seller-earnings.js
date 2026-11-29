@@ -271,17 +271,27 @@ export function productsWithoutVendorCommission(products) {
 const money = (v, cur) => formatMoneyGrouped(v, cur);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-/** "₱1,200.00" · "$3.00" · "₱1,200.00 + $3.00" (MN es la moneda por defecto) */
+/**
+ * v5.41.1 — monto con etiqueta de moneda explícita, fuera símbolos:
+ * "USD 3.00" · "MN 1,250.00". El usuario pidió USD y MN separados y sin la ₱.
+ */
+const labeled = (v, cur) => `${cur} ${money(v, cur).replace(/^[₱$€]/, "")}`;
+
+/** "USD 3.00" · "MN 1,250.00" · "USD 3.00 + MN 1,250.00" (USD primero).
+ *  Cada moneda sale POR SEPARADO y sin placeholder falso: comisión solo
+ *  en USD → "USD 3.00", nunca "₱0.00 + $3.00". */
 export function moneyPair(usd, mn) {
   const parts = [];
-  if (mn || !usd) parts.push(money(mn, "MN"));
-  if (usd) parts.push(money(usd, "USD"));
-  return parts.join(" + ");
+  if (usd) parts.push(labeled(usd, "USD"));
+  if (mn) parts.push(labeled(mn, "MN"));
+  return parts.length ? parts.join(" + ") : "USD 0.00";
 }
 
 function amountBlock(usd, mn) {
-  if (usd && !mn) return `<div class="earn-amount">${money(usd, "USD")}</div>`;
-  return `<div class="earn-amount">${money(mn, "MN")}</div>${usd ? `<div class="earn-amount-usd">+ ${money(usd, "USD")}</div>` : ""}`;
+  if (usd && !mn) return `<div class="earn-amount">${labeled(usd, "USD")}</div>`;
+  if (mn && !usd) return `<div class="earn-amount">${labeled(mn, "MN")}</div>`;
+  if (usd && mn) return `<div class="earn-amount">${labeled(usd, "USD")}</div><div class="earn-amount-usd">+ ${labeled(mn, "MN")}</div>`;
+  return `<div class="earn-amount">USD 0.00</div>`;
 }
 
 function prevLine(prev, key, prevLoading) {

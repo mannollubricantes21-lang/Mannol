@@ -137,8 +137,10 @@
     </details>
   </div>
 
-  <!-- Toast container -->
-  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <!-- Toast container — role="status" (SC 4.1.2): los avisos se anuncian
+       sin robar el foco; aria-live="polite" respeta lo que está leyendo el
+       lector de pantalla. P2-8 de la auditoría 2026-11-28. -->
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
 
   <!-- Modal container -->
   <div id="modal-container"></div>

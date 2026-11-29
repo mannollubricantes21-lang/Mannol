@@ -1,5 +1,118 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.42.0 (2026-11-28) — Comisión en USD o MN · gestores separados · detalle de traspasos
+
+> Tres pedidos del usuario en uno: (1) poder poner la comisión del vendedor
+> en USD o MN, (2) comisiones de gestores con USD y MN separados, (3) el
+> detalle completo del traspaso al tocar la notificación, con descuento y
+> suma de stock al confirmar. Cambian `vendor-rule.js`, `admin.js`,
+> `commissions.js`, `product-dialog.js`, `db.js`; entran
+> `tests/vendor-rule-currency.test.js` y `tests/gestor-commissions-format.test.js`.
+> Suite 447/447 (+8). Sin SQL nuevo (la moneda de la regla va dentro del
+> jsonb `vendor_sale_rule`; el detalle del traspaso usa tablas existentes).
+
+- **1 · Comisión por venta en USD o MN** (`Admin → Comisiones vendedores`):
+  la regla «cuánto gana el vendedor por cada venta» ahora tiene selector de
+  **Moneda (USD/MN)** — los 3 montos (venta desde / gana / si es menos) van
+  en esa moneda. La comisión viaja con su moneda en los ítems de la venta y
+  las ganancias la muestran etiquetada («MN 15.00»). Reglas viejas sin
+  moneda guardada siguen en USD: nada cambia hasta que la edites.
+  Además, en el producto («Comisión propia del vendedor») el selector
+  USD/MN ya arranca en **MN** cuando no hay nada guardado — antes la UI
+  mostraba USD pero el cálculo interpretaba MN (mentía).
+- **2 · Gestores con USD y MN separados** (`Admin → Comisiones`): fuera los
+  símbolos ₱/$ — cada monto con su etiqueta («USD 15.00», «MN 800.00»),
+  tarjetas de totales con `USD X + MN Y`, y **fuera el total fundido** que
+  convertía MN a USD con la tasa del día en el pie de la tabla. Las
+  columnas separadas por moneda ya existían; ahora son legibles y honestas.
+- **3 · Traspasos con detalle completo**: la notificación al admin ya
+  existía (beep + banner + badge + notificación del sistema, v5.6.0) —
+  ahora **«Ver detalle»** abre un modal con TODO: código, estado, producto
+  y cantidad, **de dónde se retira → para dónde se entrega** (nombres y
+  códigos), quién la pidió, fecha y hora, nota, y el **stock actual del
+  producto en origen y destino** (en vivo). Aprobar/Rechazar desde el mismo
+  modal. Las tarjetas del panel Transferencias y las filas del dashboard
+  también abren el detalle al tocarlas. **El stock ya se movía al aprobar**
+  (descuenta del origen y suma al destino vía RPC atómica, v5.5.0) — y
+  ahora también funciona en modo demo (antes quedaba congelado).
+- **Verificación:** 8 tests nuevos (moneda de la regla: normalización,
+  etiquetas, ítems con `vendorSaleCommissionCurrency: "MN"` y lectura en
+  ganancias; formato de gestores montando la vista real: etiquetas, sin ₱,
+  pie sin conversión); suite 447/447; arranque limpio en navegador con
+  labels correctos en vivo («Venta desde MN 700.00 → MN 40.00 …»).
+
+## v5.41.1 (2026-11-28) — Ganancias sin «₱»: montos etiquetados «USD» y «MN», separados
+
+> A pedido del usuario: en los importes de ganancias del vendedor, fuera el
+> símbolo ₱ — cada moneda sale con su etiqueta y por separado. Cambian
+> `seller-earnings.js` y `version.js`; tests actualizados. Suite 439/439.
+> Sin SQL nuevo.
+
+- **Nuevo formato de importes (`moneyPair`/`amountBlock`):**
+  «USD 3.00 + MN 1,250.00» — USD primero, cada moneda con su etiqueta
+  explícita, sin símbolos ₱/$/€ mezclados.
+- **Sin placeholder falso:** comisiones solo en USD muestran «USD 3.00»
+  (antes: «₱0.00 + $3.00» — el ₱0.00 era un remanente que confundía).
+  Sin ventas ni comisión configurada → «USD 0.00».
+- **Afecta en bien:** la línea «gana el vendedor» del resumen del almacén,
+  la tarjeta «Lo que llevas ganado» (importe grande, «Hoy:», «Mes pasado:»,
+  pendientes «por confirmar» y el detalle por producto), y el panel de
+  pagos del admin (usa el mismo `moneyPair`). El RESTO de la app (cobros,
+  caja, conversor, ventas por moneda) mantiene sus símbolos ₱/$/€ de
+  siempre — solo cambió el contexto de ganancias/comisiones.
+- **Verificación:** suite completa 439/439; montaje real en navegador con
+  origen limpio muestra «gana el vendedor USD 0.00» (sin ₱). De paso, el
+  servidor de verificación local ahora envía `Cache-Control: no-store`
+  (`scripts/servidor-dev.py`) para que las comprobaciones en vivo nunca
+  mezclen módulos cacheados viejos con código nuevo.
+
+## v5.41.0 (2026-11-28) — El resumen del almacén muestra lo que gana el vendedor (sale el «ticket»)
+
+> A pedido del usuario: fuera el «ticket promedio» de la tarjeta de resumen
+> (Hoy/Semana/Mes) del interior del almacén; en su lugar, **lo que va
+> ganando el vendedor** en ese período. Cambian `warehouse-interior.js` y
+> `version.js`; entra `tests/warehouse-summary-earnings.test.js`.
+> Suite 439/439 (+3). Sin SQL nuevo.
+
+- **«gana el vendedor»** reemplaza la línea del ticket en
+  `warehouse-interior.js`. Usa el MISMO cálculo que la tarjeta mensual
+  (`saleVendorCommission`: comisión por producto, por venta o por caja,
+  tal como la configuró el admin), sobre las ventas COMPLETADAS del
+  período seleccionado — la misma base que «N ventas» y «M unidades».
+  Muestra MN y USD con el formato de la app (`moneyPair`: ₱1,200.00 +
+  $3.00). Sin ventas muestra ₱0.00 (antes 0 ÷ 0 protegido).
+- **Lo que NO cambia:** el total grande («Vendido hoy/esta semana/este
+  mes»), las ventas por moneda, y el «Ticket promedio» de los REPORTES del
+  panel admin (eso es otro concepto, para el dueño).
+- **Verificación:** 3 tests montando la vista real en jsdom — ganancia
+  correcta (₱3.00 + $0.50 de comisiones), exclusiones (PENDIENTE y períodos
+  anteriores no cuentan), caso sin ventas; arranque limpio en navegador y
+  markup verificado en vivo («gana el vendedor ₱0.00», sin «ticket»).
+
+## v5.40.1 (2026-11-28) — Cierre P2-8 (SC 4.1.2) + consultas de optimización
+
+> Sin SQL nuevo (el de v5.40.0 sigue siendo el único requerido). Cambian
+> `index.html` (una línea semántica), `version.js`; entran
+> `docs/protocolo-lector-pantalla.md`, `supabase/consultas-web-vitals.sql`
+> y `tests/p2-8-toast-live.test.js`. Suite 436/436 (+6).
+
+- **P2-8 automatizado:** `#toast-container` ahora declara
+  `role="status"` además de `aria-live="polite"` (semántica de mensaje de
+  estado explícita para combos de lector/navegador menos conformes).
+  Tests de regresión: el texto del toast entra en la región live y se
+  retira solo; el contrato del error global queda fijado —
+  `unhandledrejection`/`error` se graban en el anillo **sin toastear**
+  (anti-tormenta con red offline; toasts solo para acciones del usuario).
+- **Protocolo manual (la parte que no se puede automatizar):**
+  `docs/protocolo-lector-pantalla.md` — 6 comprobaciones de ~10 min con
+  VoiceOver/TalkBack/NVDA (anuncios esperados incluidos) y tabla de
+  registro. Ejecutado y OK → P2-8 cierra como verificado dinámicamente.
+- **Sprint de optimización preparado:** `supabase/consultas-web-vitals.sql`
+  con 6 consultas de solo lectura sobre `web_vitals` — p75 por métrica,
+  por vista, por semana (tendencia antes/después), peores vistas por LCP,
+  distribución de calidad y participación del equipo (detecta teléfonos
+  que no están reportando). Para cuando acumule 1-2 semanas de datos.
+
 ## v5.40.0 (2026-11-28) — Etapa C: telemetría real de velocidad + botón «Instalar la app»
 
 > Requiere SQL: sección **v5.40 · TELEMETRÍA** al final de

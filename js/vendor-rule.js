@@ -16,6 +16,7 @@ export const DEFAULT_VENDOR_RULE = Object.freeze({
   threshold: 25, // USD: desde este total cobra «above»
   above: 1,      // USD por venta grande
   below: 0.4,    // USD por venta pequeña
+  currency: "USD", // v5.42.0: el admin elige USD o MN (los 3 montos van en esa moneda)
 });
 
 const num = (v, def) => {
@@ -35,6 +36,8 @@ export function normalizeVendorRule(raw) {
     threshold: round2(num(r.threshold, DEFAULT_VENDOR_RULE.threshold)),
     above: round2(num(r.above, DEFAULT_VENDOR_RULE.above)),
     below: round2(num(r.below, DEFAULT_VENDOR_RULE.below)),
+    // v5.42.0: moneda de los montos (USD por defecto = comportamiento anterior)
+    currency: String(r.currency || "").toUpperCase() === "MN" ? "MN" : "USD",
   };
 }
 
@@ -50,13 +53,15 @@ export function vendorSaleCommission(totalUSD, rule) {
   return t + 1e-9 >= r.threshold ? r.above : r.below;
 }
 
-const usd = (n) => `$${round2(n).toFixed(2)}`;
+const amt = (n, cur) => `${cur} ${round2(n).toFixed(2)}`;
 
-/** "Venta desde $25.00 → $1.00 · menos de $25.00 → $0.40" */
+/** "Venta desde USD 25.00 → USD 1.00 · menos de USD 25.00 → USD 0.40"
+ *  (o su equivalente en MN si el admin configuró la regla en MN) */
 export function vendorRuleLabel(rule) {
   const r = normalizeVendorRule(rule);
   if (!r.enabled) return "Monto fijo por cada producto (el de cada producto)";
-  return `Venta desde ${usd(r.threshold)} → ${usd(r.above)} · menos de ${usd(r.threshold)} → ${usd(r.below)}`;
+  const c = r.currency;
+  return `Venta desde ${amt(r.threshold, c)} → ${amt(r.above, c)} · menos de ${amt(r.threshold, c)} → ${amt(r.below, c)}`;
 }
 
 /**
@@ -71,6 +76,8 @@ export function vendorRuleLabel(rule) {
  * @returns {{ items: object[], vendorUSD: number|null, fixedUSD: number, fixedMN: number }}
  */
 export function applyVendorRuleToItems(items, totalUSD, rule) {
+  // v5.42.0: la comisión por venta viaja en la MONEDA de la regla (USD o MN)
+  const ruleCurrency = normalizeVendorRule(rule).currency;
   const list = (Array.isArray(items) ? items : []).map((it) => {
     const { vendorSaleCommission: _a, vendorSaleCommissionCurrency: _b, ...rest } = it || {};
     return rest;
@@ -92,8 +99,8 @@ export function applyVendorRuleToItems(items, totalUSD, rule) {
     items: list.map((it, i) => (it.ownVendorCommission ? it : {
       ...it,
       vendorCommission: 0,
-      vendorCommissionCurrency: "USD",
-      ...(i === firstNormal ? { vendorSaleCommission: amount, vendorSaleCommissionCurrency: "USD" } : {}),
+      vendorCommissionCurrency: ruleCurrency,
+      ...(i === firstNormal ? { vendorSaleCommission: amount, vendorSaleCommissionCurrency: ruleCurrency } : {}),
     })),
     vendorUSD: amount,
     fixedUSD,

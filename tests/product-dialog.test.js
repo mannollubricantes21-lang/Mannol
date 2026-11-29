@@ -236,7 +236,9 @@ describe("comisión propia (v5.31)", () => {
     expect($("#p-ownAmount-msg").hidden).toBe(false);
     type("#p-ownAmount", "0,5");
     await save();
-    expect(saveProduct.mock.calls[0][0]).toMatchObject({ ownVendorCommission: true, vendorCommission: 0.5, vendorCommissionCurrency: "USD" });
+    // v5.42.0: sin moneda guardada el selector arranca en MN (lo que el cálculo
+    // siempre interpretó; antes la UI decía USD y mentía)
+    expect(saveProduct.mock.calls[0][0]).toMatchObject({ ownVendorCommission: true, vendorCommission: 0.5, vendorCommissionCurrency: "MN" });
   });
   it("sin marcar: no toca la comisión guardada", async () => {
     showProductDialog(null, CATEGORIES, () => {}, ctx());

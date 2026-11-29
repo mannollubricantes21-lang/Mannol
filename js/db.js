@@ -4200,6 +4200,15 @@ export async function listTransferRequests(filters = {}) {
  * @param {"APROBADA"|"RECHAZADA"|"CANCELADA"} nextStatus
  * @param {Object} user - { id, displayName } quien resuelve
  */
+/** v5.42.0: ajusta el stock DEMO (array en memoria importado de demo-data).
+ *  Igual que la RPC adjust_stock pero en demo; los repintados lo leen al vuelo. */
+function adjustDemoStock(warehouseId, productId, delta) {
+  const row = DEMO_STOCK.find((s) => s.warehouseId === warehouseId && s.productId === productId);
+  if (!row) return false;
+  row.quantity = Math.max(0, (Number(row.quantity) || 0) + delta);
+  return true;
+}
+
 export async function setTransferRequestStatus(id, nextStatus, user) {
   const demo = await isDemo();
   if (demo) {
@@ -4215,7 +4224,12 @@ export async function setTransferRequestStatus(id, nextStatus, user) {
     rec.resolvedAt = Date.now();
     writeDemoStore(DEMO_REQUESTS_KEY, items);
     emitDemoRequestsChanged();
-    // En demo no se mueve stock (los stocks demo son de solo lectura)
+    // v5.42.0: en demo TAMBIÉN se mueve el stock (antes quedaba congelado):
+    // sale del origen, entra al destino — el mismo efecto que el flujo real.
+    if (nextStatus === "APROBADA") {
+      adjustDemoStock(rec.fromWarehouseId, rec.productId, -rec.quantity);
+      adjustDemoStock(rec.toWarehouseId, rec.productId, rec.quantity);
+    }
     return { ...rec };
   }
 

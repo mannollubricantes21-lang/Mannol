@@ -59,7 +59,9 @@ export function showProductDialog(product, categories = [], onSaved = () => {}, 
   const camera = canUseCamera();
   // v5.31.0: comisión fija propia (cargadores, breakers…), aparte de la regla
   const ownOn = !!p.ownVendorCommission;
-  const ownCur = p.vendorCommissionCurrency === "MN" ? "MN" : "USD";
+  // v5.42.0: sin moneda guardada el CÁLCULO interpreta MN (itemVendorCommission),
+  // así que la UI también muestra MN por defecto (antes decía USD y mentía).
+  const ownCur = p.vendorCommissionCurrency === "USD" ? "USD" : "MN";
 
   const rootCats = sortCategories(categories.filter((c) => !c.parentId));
   const catOptions = `<option value="">Sin tipo</option>` + rootCats.map((c) => `
