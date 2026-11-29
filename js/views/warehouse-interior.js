@@ -352,9 +352,16 @@ export function mountWarehouseInterior(container, navigate) {
             <div class="wi2-sum-side">
               <span><strong>${stats.count}</strong> venta${stats.count === 1 ? "" : "s"}</span>
               <span><strong>${stats.unitsSold}</strong> unidades</span>
-              <span>gana el vendedor <strong>${moneyPair(stats.earnUSD, stats.earnMN)}</strong></span>
             </div>
           </div>
+          <!-- v5.43.0: la comisión deja de ser texto («gana el vendedor…») y pasa
+               a botón — abre la sección Caja, donde está la tarjeta de ganancias -->
+          <button class="wi2-comi" data-go="wi-caja" aria-label="Ver comisión del vendedor">
+            ${icon("wallet", 15)}
+            <span class="wi2-comi-k">Comisión</span>
+            <strong class="wi2-comi-v">${moneyPair(stats.earnUSD, stats.earnMN)}</strong>
+            ${icon("chevronRight", 14)}
+          </button>
           ${activeCurrs.length > 0 ? `
             <div class="wi2-bar" aria-hidden="true">
               ${activeCurrs.map((c) => `<span style="flex:${Math.max(stats.byCurrency[c].amount, 0.01)};background:${CURR_COLOR[c]}"></span>`).join("")}

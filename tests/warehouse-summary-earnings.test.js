@@ -1,10 +1,11 @@
 // =====================================================
-// Tests v5.41.0 — «gana el vendedor» en el resumen del almacén
+// Tests v5.43.0 — botón «Comisión» en el resumen del almacén
 // =====================================================
-// El usuario pidió quitar el «ticket promedio» de la tarjeta de resumen
-// (Hoy/Semana/Mes) y poner en su lugar lo que va ganando el vendedor del
-// almacén en ese período. La cifra usa el MISMO cálculo que la tarjeta
-// mensual (saleVendorCommission) sobre las ventas COMPLETADAS del período.
+// v5.41.0 puso la ganancia del vendedor en el resumen (Hoy/Semana/Mes) como
+// texto «gana el vendedor …». v5.43.0 la convierte en el BOTÓN «Comisión»
+// (dentro de la tarjeta, abre la sección Caja) a petición del usuario; la
+// cifra usa el MISMO cálculo que la tarjeta mensual (saleVendorCommission)
+// sobre las ventas COMPLETADAS del período, vía moneyPair (USD + MN).
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const WH = { id: "wh-1", code: "VIB", name: "Víbora", sellerMode: "one", sellerName: "Ana" };
@@ -60,22 +61,33 @@ function mount() {
   return { el, unmount };
 }
 
-describe("resumen del almacén: «gana el vendedor» (v5.41.0)", () => {
-  it("muestra la ganancia del período y ya NO muestra el ticket", () => {
+describe("resumen del almacén: botón «Comisión» (v5.43.0)", () => {
+  it("el botón Comisión muestra la ganancia del período y abre la sección Caja", () => {
     const { el, unmount } = mount();
     try {
-      const side = el.querySelector(".wi2-sum-side");
-      expect(side).toBeTruthy();
-      const texto = side.textContent;
-      expect(texto).toContain("gana el vendedor");
-      expect(texto).not.toContain("ticket");
-      // 2 COMPLETADAS de hoy; la PENDIENTE y la de hace 3 días no cuentan
-      expect(texto).toContain("2 ventas");
+      const btn = el.querySelector(".wi2-comi");
+      expect(btn).toBeTruthy();
+      expect(btn.dataset.go).toBe("wi-caja");
+      const texto = btn.textContent;
+      expect(texto).toContain("Comisión");
       // comisiones: MN 3.00 (Clavo 2 u × 1.5 MN) + USD 0.50 (Martillo 1 u × 0.5 USD)
       // v5.41.1: etiqueta de moneda explícita, USD primero, cada una aparte
       expect(texto).toContain("USD 0.50");
       expect(texto).toContain("MN 3.00");
       expect(texto).not.toContain("₱");
+    } finally { unmount?.(); }
+  });
+
+  it("el texto viejo «gana el vendedor» ya no está en la columna lateral", () => {
+    const { el, unmount } = mount();
+    try {
+      const side = el.querySelector(".wi2-sum-side");
+      expect(side).toBeTruthy();
+      const texto = side.textContent;
+      expect(texto).not.toContain("gana el vendedor");
+      expect(texto).not.toContain("ticket");
+      // 2 COMPLETADAS de hoy; la PENDIENTE y la de hace 3 días no cuentan
+      expect(texto).toContain("2 ventas");
     } finally { unmount?.(); }
   });
 
@@ -88,14 +100,14 @@ describe("resumen del almacén: «gana el vendedor» (v5.41.0)", () => {
     } finally { unmount?.(); }
   });
 
-  it("sin ventas muestra USD 0.00 en vez de romper (0 ÷ 0 del viejo ticket ya no existe)", () => {
+  it("sin ventas muestra USD 0.00 en el botón y no rompe (0 ÷ 0 ya no existe)", () => {
     holder.ventas = [];
     const { el, unmount } = mount();
     try {
-      const texto = el.querySelector(".wi2-sum-side").textContent;
-      expect(texto).toContain("gana el vendedor");
+      const texto = el.querySelector(".wi2-comi").textContent;
+      expect(texto).toContain("Comisión");
       expect(texto).toContain("USD 0.00");
-      expect(texto).toContain("0 ventas");
+      expect(el.querySelector(".wi2-sum-side").textContent).toContain("0 ventas");
       expect(texto).not.toContain("₱");
     } finally { unmount?.(); }
   });

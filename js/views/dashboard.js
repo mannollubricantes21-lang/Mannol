@@ -27,6 +27,7 @@ import { mountManagersView } from "./managers.js";
 import { mountWarehouseInterior, exitWarehouse } from "./warehouse-interior.js";
 import { warehouseColor } from "../ui.js";
 import { createSyncBanner } from "../components/sync-banner.js";
+import { getHomeRates } from "./home.js"; // v5.43.0: tasas en la cabecera del almacén
 
 
 // v5.11.0: en el teléfono las gráficas van más bajas (menos desplazamiento)
@@ -129,6 +130,13 @@ export function mountDashboardView(container, navigate) {
     const navList = pin ? PIN_NAV_ITEMS : navItemsFor(user.role);
     const navBtn = (item) => `
                 <button class="nav-btn ${activeView === item.id ? 'active' : ''}" data-nav="${item.id}" aria-current="${activeView === item.id ? 'page' : 'false'}">${icon(item.icon, 20)}<span class="nav-btn-label">${item.label}</span></button>`;
+    // v5.43.0: tasas del día en la misma cabecera del almacén — mismo cálculo
+    // que el inicio (getHomeRates) y la fuente visible en cada chip
+    // (real = api/elToque · manual = tasa fijada a mano)
+    const rates = getHomeRates(state);
+    const rateSrcReal = (r) => r?.source === "api" || r?.source === "eltoque";
+    const rateChip = (k, val, real) => `
+            <span class="whh-rate"><span class="whh-rate-k">${k}</span><b>${val ? val.toFixed(2) : "—"}</b><i class="whh-rate-src ${real ? "is-real" : "is-manual"}">${real ? "real" : "manual"}</i></span>`;
     const pinHeader = pin ? `
         <header class="app-header app-header--wh" style="--wh:${warehouseColor(warehouse)}">
           <div class="app-header-inner">
@@ -138,6 +146,10 @@ export function mountDashboardView(container, navigate) {
               <p class="whh-sub">${[user.sellerName, warehouse.address].filter(Boolean).map(esc).join(" · ") || "Acceso por PIN"}</p>
             </div>
             <span class="whh-net" id="whh-net" role="status"></span>
+          </div>
+          <div class="whh-rates" role="status" aria-label="Tasas del día">
+            ${rateChip("USD", rates.usdInMN, rateSrcReal(state.rates?.["MN"]))}
+            ${rateChip("EUR", rates.eurInMN, rateSrcReal(state.rates?.["EUR"]))}
           </div>
         </header>` : "";
 

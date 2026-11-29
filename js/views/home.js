@@ -14,7 +14,8 @@ import { canPromptInstall, promptInstall, isStandalone, isIosSafari } from "../p
 import { listWebVitals, getP75Summary } from "../telemetry.js";
 
 // v5.10.0: tasas del inicio en un solo sitio (vista + conversor)
-function getHomeRates(state) {
+// v5.43.0: exportada — la cabecera del almacén (dashboard.js) usa el mismo cálculo
+export function getHomeRates(state) {
   const mnRate = state.rates["MN"];
   const eurRate = state.rates["EUR"];
   // v5.39.0: sin tasa real se muestra «—» (antes salían 320 / 345 inventados)

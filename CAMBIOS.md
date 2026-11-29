@@ -1,5 +1,33 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.43.0 (2026-11-29) — Interior del almacén: tasas en la cabecera · botón «Comisión» · monedas resaltadas
+
+> Implementa el diseño elegido por el usuario (propuesta 6 del preview
+> `preview-inicio-5-disenos.html`): las tasas del día viven en la misma
+> tarjeta del nombre del almacén, la comisión del vendedor pasa de texto
+> a botón, y los valores por moneda se resaltan. Suite 448/448.
+
+- **Tasas en la cabecera del almacén** (`dashboard.js` + `mobile-ux.css`):
+  bajo el nombre y «En línea» hay dos chips compactos — `USD 440.00 [real]`
+  y `EUR 470.00 [manual]` — con el MISMO cálculo que el inicio
+  (`getHomeRates`, ahora exportada desde `home.js`). El badge dice «real»
+  (esmeralda) cuando la tasa viene de la API/elToque y «manual» (ámbar)
+  cuando se fijó a mano; sin tasa muestra «—». Estilos para el tema
+  oscuro-color y para el tema sobrio claro/oscuro.
+- **Botón «Comisión»** (`warehouse-interior.js`): donde decía
+  «gana el vendedor USD … + MN …» (texto plano) ahora hay un botón con
+  degradado esmeralda, icono de billetera y chevron — `Comisión USD X + MN Y`
+  — que abre la sección Caja (donde está la tarjeta de ganancias del mes).
+  Pruebas actualizadas (`warehouse-summary-earnings.test.js`, 4 escenarios
+  incl. sin ventas → USD 0.00).
+- **Valores por moneda resaltados**: los totales USD/MN/EUR del resumen
+  pasan de texto plano a chips con fondo tintado, cifra grande en
+  condensada y badge con el número de ventas — tal como pidió el usuario
+  («resalta un poco más esos valores de ahí abajo»).
+- **Verificado en la app real**: modo demo (Víbora) a 375 px — cabecera con
+  chips, botón Comisión y chips de moneda renderizando como el diseño;
+  service worker purgado para servir el código nuevo.
+
 ## v5.42.1 (2026-11-28) — SQL: «created_at is ambiguous» en consultas-web-vitals
 
 > El usuario ejecutó `supabase/consultas-web-vitals.sql` en el SQL Editor
