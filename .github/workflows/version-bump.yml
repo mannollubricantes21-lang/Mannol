@@ -1,0 +1,83 @@
+name: Versión y hash de build
+
+# v5.45.0 — La versión ya NO se edita a mano. En cada push a main:
+#   1. Sube el patch (5.44.0 → 5.44.1 → …) en package.json, js/version.js,
+#      sw.js (SW_STAMP) y los ?v= de los CSS.
+#   2. Estampa el hash del commit (git short SHA) en js/version.js (APP_HASH)
+#      y en sw.js (SW_HASH) — así sw.js cambia de bytes en CADA push aunque la
+#      versión no suba, y TODOS los navegadores detectan el service worker nuevo.
+#   3. Hace commit con el resultado (si cambió algo) y lo empuja.
+# El propio commit del bot termina en "[skip ci]" para que el workflow no se
+# dispare a sí mismo en bucle. Las tasas (tasa.json) también quedan fuera.
+# Uso manual: pestaña Actions → «Versión y hash de build» → Run workflow.
+# Bump manual (minor/major, opcional): Actions → Run workflow con bump: minor|major,
+# o en tu PC: npm run bump -- 5.46.0
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'tasa.json'
+      - '.github/workflows/version-bump.yml'
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Tipo de salto de versión (solo manual)'
+        required: false
+        default: 'patch'
+        type: choice
+        options: [patch, minor, major]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: version-bump
+  cancel-in-progress: true
+
+jobs:
+  stamp:
+    # No re-estampar sobre un commit del propio bot
+    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '20'
+
+      - name: Calcular próxima versión (patch/minor/major)
+        id: ver
+        env:
+          BUMP: ${{ github.event.inputs.bump || 'patch' }}
+        run: |
+          V=$(node -p "
+            const b = process.env.BUMP || 'patch';
+            const v = require('./package.json').version.split('.').map(Number);
+            b === 'major' ? (v[0]+1)+'.0.0'
+            : b === 'minor' ? v[0]+'.'+(v[1]+1)+'.0'
+            : v[0]+'.'+v[1]+'.'+(v[2]+1);
+          ")
+          echo "next=$V" >> "$GITHUB_OUTPUT"
+          echo "Próxima versión: $V"
+
+      - name: Estampar versión + hash en los archivos
+        env:
+          NEXT: ${{ steps.ver.outputs.next }}
+        run: node scripts/bump-version.mjs "$NEXT"
+
+      - name: Publicar el build estampado (solo si cambió algo)
+        run: |
+          if [ -n "$(git status --porcelain package.json js/version.js sw.js index.html admin.html)" ]; then
+            git config user.name "version-bot"
+            git config user.email "version-bot@users.noreply.github.com"
+            git add package.json js/version.js sw.js index.html admin.html
+            git commit -m "build: versión $(node -p "require('./package.json').version") · hash $(git rev-parse --short HEAD) [skip ci]"
+            git pull --rebase --autostash || true
+            git push
+          else
+            echo "Sin cambios que estampar"
+          fi

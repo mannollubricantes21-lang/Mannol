@@ -14,6 +14,9 @@ import { setupTableCards, escapeHtml, toast } from "./ui.js";
 import { setupErrorReporting } from "./error-report.js";
 import { initTelemetry } from "./telemetry.js";
 import { initPwaInstall } from "./pwa-install.js";
+import { touchBuildInfo } from "./build-info.js"; // v5.45.0: «actualizada hace X min»
+import { startRateWatch } from "./rate-age.js"; // v5.45.0: aviso al admin si la tasa se atrasa
+import { mountUpdateNotice } from "./components/update-notice.js"; // v5.45.0: aviso de versión nueva en todos los equipos
 import { mountHomeView } from "./views/home.js";
 import { mountPinLoginView } from "./views/pin-login.js";
 import { mountUserLoginView } from "./views/user-login.js";
@@ -132,6 +135,9 @@ function init() {
   // v5.39.2: la red global de errores se instala PRIMERO; cualquier fallo
   // posterior (promesas incluidas) queda registrado y reportable.
   setupErrorReporting();
+  // v5.45.0: sella el arranque — si versión/hash cambió, aquí empieza a
+  // contar «actualizada hace X min» que se muestra en el pie.
+  touchBuildInfo();
   const store = getStore();
 
   // Apply initial theme
@@ -273,6 +279,11 @@ function init() {
   // v5.40: telemetría de campo (p75 LCP/INP/CLS → Etapa C) + instalación PWA
   initTelemetry();
   initPwaInstall();
+
+  // v5.45.0: vigilante de la tasa (aviso al admin > 30 min sin actualizar)
+  // + pill global de «versión nueva» en todos los equipos que van detrás.
+  startRateWatch(getStore, toast);
+  mountUpdateNotice();
 
   // Setup offline badge + kiosk button
   setupOfflineBadge();

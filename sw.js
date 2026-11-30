@@ -24,8 +24,12 @@ import { APP_VERSION, APP_BUILD } from "./js/version.js";
 
 // SW_STAMP lo actualiza scripts/bump-version.mjs: hace que sw.js cambie de bytes en cada
 // versión y todos los navegadores detecten el service worker nuevo.
-const SW_STAMP = "5.44.0";
-const CACHE_VERSION = `mannol-pos-${APP_VERSION}(${APP_BUILD})`;
+// v5.45.0: SW_HASH lo estampa el workflow de GitHub Actions en cada push
+// (commit corto de git). Así sw.js cambia de bytes en CADA push aunque la
+// versión no suba — los navegadores detectan el SW nuevo sin editar nada a mano.
+const SW_STAMP = "5.45.0";
+const SW_HASH = "dev";
+const CACHE_VERSION = `mannol-pos-${APP_VERSION}(${APP_BUILD})-${SW_HASH}`;
 const DATA_CACHE = "mannol-pos-data-v1"; // respuestas de Supabase (se conserva entre versiones)
 const NAV_TIMEOUT_MS = 4000;
 const API_TIMEOUT_MS = 6000;
@@ -65,6 +69,9 @@ const STATIC_ASSETS = [
   "./js/push-notify.js",
   "./js/global-search.js",
   "./js/update-banner.js",
+  "./js/build-info.js", // v5.45.0: «actualizada hace X min» en el pie
+  "./js/rate-age.js", // v5.45.0: edad de la tasa + aviso al admin
+  "./js/diagnostics.js", // v5.45.0: «Diagnóstico de equipo» para soporte
   "./js/pin-rate-limit.js",
   "./js/barcode-scanner.js", // v5.10.0 (js/zxing.min.js se guarda al usarse por primera vez)
   "./js/sales-stats.js",     // v5.10.0: faltaban (cierre, más vendidos, PIN sin conexión)
@@ -82,6 +89,7 @@ const STATIC_ASSETS = [
   "./js/catalog-facets.js", // v5.12.0: tipos y marcas del catálogo
   "./js/product-form.js",   // v5.15.0: formulario de producto (lógica)
   "./js/components/sync-banner.js",
+  "./js/components/update-notice.js", // v5.45.0: aviso de versión nueva en todos los equipos
   "./js/views/home.js",
   "./js/views/pin-login.js",
   "./js/views/user-login.js",

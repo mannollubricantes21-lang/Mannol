@@ -1,5 +1,70 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.45.0 (2026-11-30) — Soporte: versión y hash en el pie · CI que estampa el build · tasa viva en el cobro · aviso de versión nueva
+
+> Cinco pedidos del usuario en una versión: (1) pie con versión,
+> «actualizada hace X min» y «Forzar actualización»; (2) workflow de
+> GitHub Actions que sube la versión y estampa el hash del commit en
+> sw.js en cada push; (3) resto en MN en el pago mixto calculado SIEMPRE
+> con la tasa del día más el recargo +10/+20; (4) indicador de la edad
+> de la tasa y aviso al admin si pasa de 30 min; (5) aviso a todos los
+> equipos cuando hay versión nueva y alguien sigue en la anterior, sobre
+> el estado del equipo que ya existía. Extra propio: «Diagnóstico de
+> equipo» (una pantalla con todo lo que soporte necesita). Nuevos módulos:
+> `js/build-info.js`, `js/rate-age.js`, `js/diagnostics.js`,
+> `js/components/update-notice.js`; tests `tests/rate-age.test.js`,
+> `tests/build-info.test.js`, `tests/update-notice.test.js`.
+
+- **Pie con versión, hash y edad** (`js/build-info.js` + `home.js` +
+  `dashboard.js`): el menú de inicio y el drawer muestran
+  `v5.45.0 (a1b2c3d) · actualizada hace 12 min`. El sello se guarda en
+  localStorage al arrancar (`touchBuildInfo()` en `app.js` y
+  `admin-app.js`): cuando la versión o el hash cambian, empieza a contar
+  de cero. El botón del pie pasa a llamarse **«Forzar actualización»**
+  (ya existía como `data-force-update` → borra cachés de app y recarga
+  con todo fresco; sin tocar la caché de datos ni la cola de ventas).
+- **CI: versión + hash automáticos** (`.github/workflows/version-bump.yml`
+  + `scripts/bump-version.mjs --auto`): en cada push a main el workflow
+  sube el patch (5.44.0 → 5.44.1 → …) en package.json, js/version.js,
+  sw.js y los `?v=` de los CSS, y estampa el hash corto del commit en
+  `APP_HASH`/`SW_HASH`. Así sw.js cambia de bytes en CADA push aunque la
+  versión no suba, y todos los navegadores detectan el service worker
+  nuevo sin editar nada a mano. El commit del bot termina en `[skip ci]`
+  (no hay bucle) y `tasa.json`/docs están fuera (`paths-ignore`).
+  A mano sigue disponible: `npm run bump -- 5.46.0` y Run workflow con
+  patch/minor/major.
+- **Resto en MN con la tasa viva** (`sales.js`): la pantalla de ventas
+  ahora se suscribe a las tasas (`subscribeRates`). Si el workflow publica
+  una tasa nueva mientras se cobra, el resto en MN se recalcula al
+  instante con la tasa del día MÁS el recargo elegido (+10/+20, como
+  antes). Si el vendedor escribió el MN a mano (`mnTouched`), su número
+  manda — pero el hint se repinta para que se vea la tasa nueva. El chip
+  junto a «1 USD = X MN» muestra la edad de la tasa.
+- **Edad de la tasa + aviso al admin** (`js/rate-age.js`): la tasa se
+  publica cada 15 min, así que **más de 30 min sin novedad = sospecha de
+  fallo**. El chip es verde ≤ 30 min y ámbar por encima; un vigilante
+  (arranca en app y admin) avisa al admin con un toast, máximo 1 vez por
+  hora, solo cuando la fila de MN viene de elToque/API (una tasa fijada
+  a mano es una decisión, no un fallo). «Estado de las tasas» añade la
+  línea «Ciclo automático (15 min)» con el mismo chip.
+- **Aviso de versión nueva en todos los equipos** (`update-banner.js` +
+  `js/components/update-notice.js` + `team-status.js`): la detección que
+  ya existía (SW en espera / version.js remoto) ahora PUBLICA su estado
+  (`getUpdateState`/`subscribeUpdateState`, recordado en localStorage).
+  Mientras un equipo corra una versión vieja se ve: la pill fija abajo a
+  la izquierda «Nueva versión 5.45.1 · este equipo sigue en 5.44.0 ·
+  detectada hace 12 min» (app Y admin), el pie del menú/drawer, y la
+  tarjeta **«Versión de la app»** en «Estado del equipo» con botón
+  «Actualizar ahora» (respeta la venta a medias, igual que siempre).
+  Cuando el equipo queda al día, el estado se limpia solo.
+- **«Diagnóstico de equipo» (idea propia)** (`js/diagnostics.js`): en el
+  menú de inicio y en el drawer, para soporte. Reúne en una pantalla — y
+  en un texto copiable para pegar en el chat — la versión/hash/edad del
+  build, si hay actualización pendiente, edad y fuente de la tasa,
+  conexión, modo demo/producción, estado del service worker, ventas sin
+  subir, última subida correcta, último error y si la memoria del
+  navegador está llena. Todo local: funciona también sin conexión.
+
 ## v5.43.0 (2026-11-29) — Interior del almacén: tasas en la cabecera · botón «Comisión» · monedas resaltadas
 
 > Implementa el diseño elegido por el usuario (propuesta 6 del preview

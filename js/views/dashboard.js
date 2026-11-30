@@ -6,7 +6,10 @@
 import { getStore, applyTheme } from "../store.js";
 import { getAppearance, saveAppearance, applyAppearance, sellerSlotOf } from "../appearance.js";
 import { openAppearanceDialog } from "./appearance-dialog.js";
-import { APP_LABEL } from "../version.js";
+import { APP_VERSION } from "../version.js";
+import { buildFooterLine } from "../build-info.js"; // v5.45.0: «actualizada hace X min»
+import { openDiagnosticsDialog } from "../diagnostics.js"; // v5.45.0: soporte en un toque
+import { getUpdateState } from "../update-banner.js"; // v5.45.0: aviso de versión nueva
 import { subscribeSales, listWarehouses, listManagers, listCards, listCategories, listSalesInRange } from "../db.js";
 import { computeClosureStats, buildClosureShareText } from "../sales-stats.js"; // v5.18.0: «Cierre de hoy»
 import { computeSellerEarnings, renderSellerEarningsCard, monthRange } from "../seller-earnings.js";
@@ -395,9 +398,16 @@ export function mountDashboardView(container, navigate) {
             <button class="drawer-item" id="pin-theme-btn" style="margin-bottom:0.25rem">${state.theme === "dark" ? icon("sun", 16) : icon("moon", 16)}<span style="flex:1;text-align:left">${state.theme === "dark" ? "Modo claro" : "Modo oscuro"}</span></button>` : ""}
           ${warehouse ? `<button class="drawer-item" id="appearance-btn" style="margin-bottom:0.25rem">${icon("palette", 16)}<span style="flex:1;text-align:left">${sellerSlotOf(store.getState().currentUser) ? "Mi apariencia" : `Apariencia de ${esc(warehouse.name)}`}</span></button>` : ""}
           ${canFullscreen() ? `<button class="drawer-item" id="fullscreen-btn" style="margin-bottom:0.25rem">${icon("smartphone", 16)}<span style="flex:1;text-align:left">${document.fullscreenElement ? "Salir de pantalla completa" : "Pantalla completa (kiosko)"}</span></button>` : ""}
+          <button class="drawer-item" id="diagnostics-btn" style="margin-bottom:0.25rem">${icon("activity", 16)}<span style="flex:1;text-align:left">Diagnóstico de equipo (soporte)</span></button>
           <button class="btn btn-ghost btn-block" id="logout-btn" aria-label="${pinMode ? "Salir del almacén" : "Cerrar sesión"}" style="justify-content:flex-start;color:var(--danger)">${icon("logout", 14)} ${pinMode ? "Salir del almacén" : "Cerrar sesión"}</button>
-          <button class="btn btn-ghost btn-block" data-force-update type="button" style="justify-content:flex-start">${icon("refresh", 14)} Buscar actualización</button>
-          <p class="text-xs text-muted text-center mt-2" style="margin-top:0.5rem">${esc(APP_LABEL)}${pinMode ? "" : " · Acceso por PIN de almacén"}</p>
+          <button class="btn btn-ghost btn-block" data-force-update type="button" style="justify-content:flex-start">${icon("refresh", 14)} Forzar actualización</button>
+          ${(() => {
+            const up = getUpdateState();
+            if (!up.pending) return "";
+            const haceMin = Math.max(1, Math.round((Date.now() - up.detectedAt) / 60000));
+            return `<p class="text-xs text-center mt-1" style="color:var(--warning-foreground);margin:0.25rem 0 0">⚠ Versión nueva${up.version ? ` ${esc(up.version)}` : ""} · este equipo sigue en v${APP_VERSION} (hace ${haceMin} min)</p>`;
+          })()}
+          <p class="text-xs text-muted text-center mt-2" style="margin-top:0.5rem">${esc(buildFooterLine())}${pinMode ? "" : " · Acceso por PIN de almacén"}</p>
           ${pinMode && !docked ? "" : `<div class="drawer-shortcuts" style="margin-top:0.75rem;padding:0.5rem 0.75rem;background:var(--bg-soft);border-radius:var(--radius);font-size:0.625rem;color:var(--text-muted);display:flex;flex-direction:column;gap:0.25rem">
             <div style="font-weight:600;color:var(--text-soft);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:0.25rem">Atajos</div>
             <div style="display:flex;justify-content:space-between"><span>Buscar</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd></span></div>
@@ -418,6 +428,10 @@ export function mountDashboardView(container, navigate) {
     dc.querySelector("#fullscreen-btn")?.addEventListener("click", () => {
       toggleFullscreen();
       closeDrawer();
+    });
+    dc.querySelector("#diagnostics-btn")?.addEventListener("click", () => {
+      closeDrawer();
+      openDiagnosticsDialog();
     });
     dc.querySelector("#drawer-overlay")?.addEventListener("click", closeDrawer);
     dc.querySelector("#close-drawer")?.addEventListener("click", closeDrawer);

@@ -329,7 +329,8 @@ async function sb() {
 // Helper: is demo mode? (Supabase not configured or returns null)
 let _demoChecked = false;
 let _isDemo = true;
-async function isDemo() {
+// v5.45.0: exportada — el «Diagnóstico de equipo» la muestra (¿estás en demo o en producción?)
+export async function isDemo() {
   if (_demoChecked) return _isDemo;
   // v5.13.0: el modo demo depende SOLO de la configuración. Antes era
   // "!cliente": sin internet la librería no cargaba y la app mostraba

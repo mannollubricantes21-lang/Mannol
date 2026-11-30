@@ -7,7 +7,11 @@ import { getStore } from "../store.js";
 import { listWarehouses, subscribeRates, syncElToqueRates, getSettings, getRateConfig, fetchPublishedTasa } from "../db.js";
 import { formatMoney, formatDate, convertAmount, formatMoneyGrouped, parseAmountInput } from "../currency.js";
 import { toast, icon, esc, showModal, brandMark, warehouseColor } from "../ui.js";
-import { APP_LABEL } from "../version.js";
+import { APP_VERSION } from "../version.js";
+import { buildFooterLine } from "../build-info.js"; // v5.45.0: «actualizada hace X min»
+import { openDiagnosticsDialog } from "../diagnostics.js"; // v5.45.0: soporte en un toque
+import { rateAgeChip } from "../rate-age.js"; // v5.45.0: edad de la tasa
+import { getUpdateState } from "../update-banner.js"; // v5.45.0: aviso de versión nueva
 import { isSupabaseConfiguredAsync, getStoredSupabaseConfig, saveStoredSupabaseConfig, clearStoredSupabaseConfig } from "../supabase.js";
 import { formatDataAge } from "../data-freshness.js";
 import { canPromptInstall, promptInstall, isStandalone, isIosSafari } from "../pwa-install.js";
@@ -560,8 +564,15 @@ export function mountHomeView(container, navigate) {
           <button class="drawer-item" data-menu="conexion">${icon("key", 18)}<span style="flex:1;text-align:left">Conexión de datos (Supabase)</span></button>
           <button class="drawer-item" data-menu="theme">${st.theme === "dark" ? icon("sun", 18) : icon("moon", 18)}<span style="flex:1;text-align:left">${st.theme === "dark" ? "Tema claro" : "Tema oscuro"}</span></button>
           ${canFs ? `<button class="drawer-item" data-menu="fullscreen">${icon("smartphone", 18)}<span style="flex:1;text-align:left">${document.fullscreenElement ? "Salir de pantalla completa" : "Pantalla completa (kiosko)"}</span></button>` : ""}
-          <button class="drawer-item" data-force-update type="button">${icon("refresh", 18)}<span style="flex:1;text-align:left">Buscar actualización</span></button>
-          <p class="home-menu-version">${esc(APP_LABEL)}</p>
+          <button class="drawer-item" data-menu="diagnostico">${icon("activity", 18)}<span style="flex:1;text-align:left">Diagnóstico de equipo (soporte)</span></button>
+          <button class="drawer-item" data-force-update type="button">${icon("refresh", 18)}<span style="flex:1;text-align:left">Forzar actualización</span></button>
+          ${(() => {
+            const up = getUpdateState();
+            if (!up.pending) return "";
+            const haceMin = Math.max(1, Math.round((Date.now() - up.detectedAt) / 60000));
+            return `<p class="home-menu-version" style="color:var(--warning-foreground)">⚠ Hay versión nueva${up.version ? ` ${esc(up.version)}` : ""} · este equipo sigue en v${APP_VERSION} (hace ${haceMin} min)</p>`;
+          })()}
+          <p class="home-menu-version">${esc(buildFooterLine())}</p>
         </div>
       `,
     });
@@ -571,6 +582,7 @@ export function mountHomeView(container, navigate) {
         close();
         if (action === "rates") handleSyncRates();
         else if (action === "rate-status") openRateStatusDialog();
+        else if (action === "diagnostico") openDiagnosticsDialog();
         else if (action === "instalar") handleInstallClick();
         else if (action === "rendimiento") openTelemetryDialog();
         else if (action === "conexion") openConexionDialog();
@@ -627,6 +639,10 @@ export function mountHomeView(container, navigate) {
         return;
       }
       const edad = Date.now() - (t.updatedAt || 0);
+      // v5.45.0: además del estado de publicación (48 h / 7 d), el chip de
+      // frescura del ciclo automático: la tasa se publica cada 15 min —
+      // más de 30 min sin novedad = el workflow probablemente falló.
+      const chipFrescura = rateAgeChip(edad, { compact: false });
       body.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
           <span style="font-weight:700">Tasa publicada</span> ${chip(edad)}
@@ -634,8 +650,9 @@ export function mountHomeView(container, navigate) {
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>USD → MN</span><strong>${esc(String(t.usd))} MN</strong></div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>EUR → MN</span><strong>${t.eur > 0 ? `${esc(String(t.eur))} MN` : "—"}</strong></div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Publicada</span><span>${hace(edad)} atrás (${esc(new Date(t.updatedAt).toLocaleDateString("es"))})</span></div>
+        <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Ciclo automático (15 min)</span><span style="${chipFrescura.css}">${chipFrescura.label}</span></div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Fuente</span><span>${esc(t.source || "elToque")} · tasa.json</span></div>
-        <p class="text-muted" style="margin:0;font-size:0.8125rem">Las tasas salen de elToque y se publican en <code>tasa.json</code> al lado de la app; el POS las lee con respaldo local sin conexión. Sin publicar en más de 48 h se marcan «Desactualizada» y en más de 7 días «Vencida».</p>
+        <p class="text-muted" style="margin:0;font-size:0.8125rem">Las tasas salen de elToque y se publican en <code>tasa.json</code> al lado de la app; el POS las lee con respaldo local sin conexión. Sin publicar en más de 48 h se marcan «Desactualizada» y en más de 7 días «Vencida»; más de 30 min en el ciclo automático se avisa al admin.</p>
       `;
     };
     load();

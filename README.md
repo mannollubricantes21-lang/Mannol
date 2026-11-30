@@ -139,7 +139,8 @@ Mannol/
 ├── README.md               ← Este archivo
 ├── .github/
 │   └── workflows/
-│       └── ci.yml          ← GitHub Actions (lint + test + SQL)
+│       ├── tasa-eltoque.yml     ← Tasa de elToque → tasa.json (cada 15 min)
+│       └── version-bump.yml     ← v5.45.0: sube el patch y estampa el hash en sw.js en cada push
 ├── css/
 │   └── styles.css          ← Sistema de diseño (OKLCH + temas)
 ├── js/
@@ -157,8 +158,12 @@ Mannol/
 │   ├── charts.js           ← Gráficos SVG inline (bar/line/donut)
 │   ├── demo-data.js        ← Datos demo
 │   ├── app.js              ← Bootstrap + router de vistas
+│   ├── build-info.js       ← v5.45.0: «actualizada hace X min» (pie)
+│   ├── rate-age.js         ← v5.45.0: edad de la tasa + aviso al admin >30 min
+│   ├── diagnostics.js      ← v5.45.0: «Diagnóstico de equipo» (soporte)
 │   ├── components/
-│   │   └── sync-banner.js  ← Banner de estado de sync
+│   │   ├── sync-banner.js  ← Banner de estado de sync
+│   │   └── update-notice.js← v5.45.0: aviso de versión nueva en todos los equipos
 │   └── views/              ← 14 vistas (home, dashboard, sales, ...)
 ├── supabase/
 │   ├── instalar.sql        ← TODA la base (instalar o actualizar; re-ejecutable)

@@ -16,6 +16,69 @@ import { APP_VERSION } from "./version.js";
 
 let _bannerShown = false;
 
+// =====================================================
+// v5.45.0 — Estado de actualización observable
+// «Hay versión nueva y este equipo sigue en la anterior».
+// update-banner ya detectaba la versión nueva; ahora además lo PUBLICA:
+//  · getUpdateState() / subscribeUpdateState(cb) para las pantallas
+//    («Estado del equipo», pill global, pie del drawer);
+//  · se recuerda en localStorage para sobrevivir recargas;
+//  · se limpia solo cuando version.js en el servidor vuelve a coincidir.
+// =====================================================
+const PENDING_KEY = "mannol-update-pending-v1";
+let _updateState = { pending: false, version: null, detectedAt: 0 };
+const _updateListeners = new Set();
+
+function readPendingRecord() {
+  try {
+    const v = JSON.parse(localStorage.getItem(PENDING_KEY) || "null");
+    return v && typeof v === "object" && Number.isFinite(v.at) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function setUpdateState(next) {
+  _updateState = next;
+  try { window.dispatchEvent(new CustomEvent("mannol:update-state", { detail: _updateState })); } catch {}
+  _updateListeners.forEach((cb) => {
+    try { cb(_updateState); } catch {}
+  });
+}
+
+/** Recuerda que hay versión nueva pendiente (conserva la detección más vieja). */
+function recordUpdatePending(version) {
+  const prev = readPendingRecord();
+  const rec = {
+    version: version || prev?.version || null,
+    at: prev && prev.at > 0 && version === prev.version ? prev.at : Date.now(),
+  };
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(rec)); } catch {}
+  setUpdateState({ pending: true, version: rec.version, detectedAt: rec.at });
+}
+
+/** La app ya está al día (version.js del servidor = la que corre). */
+function clearUpdatePending() {
+  try { localStorage.removeItem(PENDING_KEY); } catch {}
+  if (_updateState.pending) setUpdateState({ pending: false, version: null, detectedAt: 0 });
+}
+
+/** Estado actual: { pending, version, detectedAt } — version puede ser null. */
+export function getUpdateState() {
+  // Al primer pregunta, hidratar desde lo guardado (p. ej. tras recargar)
+  if (!_updateState.pending) {
+    const rec = readPendingRecord();
+    if (rec) _updateState = { pending: true, version: rec.version || null, detectedAt: rec.at };
+  }
+  return _updateState;
+}
+
+/** Suscripción para las pantallas que muestran el aviso. Devuelve el stop. */
+export function subscribeUpdateState(cb) {
+  _updateListeners.add(cb);
+  return () => _updateListeners.delete(cb);
+}
+
 // v5.44 — ACTUALIZACIÓN AUTOMÁTICA
 // Antes el SW nuevo se quedaba "en espera" hasta que alguien tocaba «Actualizar»;
 // en una PWA instalada eso casi nunca pasa (la app no se cierra del todo) y
@@ -59,6 +122,25 @@ function applyUpdateWhenSafe(worker) {
   });
 }
 let _applyScheduled = false;
+
+/**
+ * Activa el SW nuevo YA (lo usa el aviso visible «Actualizar ahora»).
+ * Con carrito/ventanas abiertas avisa y no rompe la venta a medias.
+ */
+export async function applyUpdateNow() {
+  try {
+    if (!(await isSafeToReload())) {
+      alert("Termina o vacía la venta en curso y vuelve a intentarlo.");
+      return;
+    }
+    const reg = await navigator.serviceWorker.getRegistration("./");
+    if (reg?.waiting) {
+      reg.waiting.postMessage({ type: "SKIP_WAITING" });
+      return; // controllerchange recarga la página
+    }
+  } catch {}
+  await forceUpdate();
+}
 
 function showUpdateBanner(onRefresh) {
   if (_bannerShown) return;
@@ -134,6 +216,7 @@ export function setupUpdateBanner({ register = false } = {}) {
   const activate = (reg) => {
     // Ya había un SW esperando al cargar (p.ej. el usuario recargó tras una actualización)
     if (reg.waiting && navigator.serviceWorker.controller) {
+      recordUpdatePending(null); // el número exacto lo pone checkRemoteVersion
       applyUpdateWhenSafe(reg.waiting);
     }
     reg.addEventListener("updatefound", () => {
@@ -142,6 +225,7 @@ export function setupUpdateBanner({ register = false } = {}) {
       nw.addEventListener("statechange", () => {
         // Solo avisar si ya había un SW controlando (es una actualización, no la 1ª instalación)
         if (nw.state === "installed" && navigator.serviceWorker.controller) {
+          recordUpdatePending(null);
           applyUpdateWhenSafe(nw);
         }
       });
@@ -174,7 +258,11 @@ export function setupUpdateBanner({ register = false } = {}) {
       const res = await fetch(`./js/version.js?t=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) return;
       const m = (await res.text()).match(/APP_VERSION\s*=\s*"([^"]+)"/);
-      if (!m || m[1] === APP_VERSION) return;
+      if (!m || m[1] === APP_VERSION) {
+        clearUpdatePending(); // este equipo ya quedó al día
+        return;
+      }
+      recordUpdatePending(m[1]); // aviso visible a todos los equipos detrás
       await reg.update().catch(() => {});
       await new Promise((r) => setTimeout(r, 8000)); // dar tiempo a que el SW nuevo se instale
       if (reg.waiting || reg.installing) return; // el camino normal ya se encarga

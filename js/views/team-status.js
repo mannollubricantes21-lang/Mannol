@@ -21,6 +21,9 @@ import { getStore } from "../store.js";
 import { formatMoney, formatWhen } from "../currency.js";
 import { icon, esc } from "../ui.js";
 import { openPendingList } from "../components/sync-banner.js";
+import { APP_VERSION } from "../version.js"; // v5.45.0: tarjeta de versión
+import { buildFooterLine } from "../build-info.js";
+import { getUpdateState, subscribeUpdateState, applyUpdateNow } from "../update-banner.js";
 
 // Roles que además tienen «Historial» en el menú (para el acceso directo)
 const HISTORY_ROLES = ["admin", "gestor", "vendedor", "warehouse"];
@@ -137,6 +140,31 @@ export function mountTeamStatusView(container, navigate) {
       </div>
     `;
 
+    // ----- v5.45.0: versión de la app en este equipo -----     
+    // «¿Estás en la versión nueva?» sin abrir el menú. Usa el MISMO estado
+    // que publica update-banner (localStorage + suscripción): si hay versión
+    // nueva y este equipo sigue en la anterior, se ve aquí y en la pill global.
+    const up = getUpdateState();
+    const updateHtml = up.pending ? `
+      <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem;padding-top:0.5rem;border-top:1px solid var(--border)">
+        <span class="badge badge-warning">${icon("refresh", 12)} Versión nueva${up.version ? ` ${esc(up.version)}` : ""}</span>
+        <span class="text-xs text-muted">Este equipo sigue en v${esc(APP_VERSION)} · detectada hace ${plural(Math.max(1, Math.round((Date.now() - up.detectedAt) / 60000)), "min", "min")}</span>
+        <button class="btn btn-primary btn-sm" id="team-update-now" style="margin-left:auto">Actualizar ahora</button>
+      </div>
+    ` : `<p class="text-xs text-muted" style="margin:0.5rem 0 0">Este equipo está al día con la versión publicada.</p>`;
+    const versionCard = `
+      <div class="card" style="grid-column:1/-1">
+        <div class="card-content" style="padding:0.875rem 1rem">
+          <div class="flex items-center gap-2" style="flex-wrap:wrap">
+            <strong class="text-base">${icon("smartphone", 16)} Versión de la app</strong>
+            <span class="badge badge-outline">v${esc(APP_VERSION)}</span>
+          </div>
+          <p class="text-xs text-muted" style="margin:0.375rem 0 0">${esc(buildFooterLine())}</p>
+          ${updateHtml}
+        </div>
+      </div>
+    `;
+
     container.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:0.875rem">
         <div class="card" style="grid-column:1/-1">
@@ -148,6 +176,7 @@ export function mountTeamStatusView(container, navigate) {
             <p class="text-sm text-muted" style="margin:0.375rem 0 0">${lastOkLine}</p>
           </div>
         </div>
+        ${versionCard}
         ${lastErrHtml}
         ${groupsHtml}
         ${canSeeHistory ? `
@@ -159,9 +188,11 @@ export function mountTeamStatusView(container, navigate) {
     container.querySelector("#team-sync-now")?.addEventListener("click", () => manualSync());
     container.querySelector("#team-open-list")?.addEventListener("click", () => openPendingList());
     container.querySelector("#team-goto-history")?.addEventListener("click", () => navigate("history"));
+    container.querySelector("#team-update-now")?.addEventListener("click", () => applyUpdateNow());
   }
 
   const unsub = subscribeSyncStatus(() => render());
+  const unsubUpdate = subscribeUpdateState(() => render()); // v5.45.0: la tarjeta de versión se refresca sola
   const onOnline = () => render();
   const onOffline = () => render();
   window.addEventListener("online", onOnline);
@@ -171,6 +202,7 @@ export function mountTeamStatusView(container, navigate) {
   return () => {
     disposed = true;
     unsub();
+    try { unsubUpdate(); } catch {} // v5.45.0
     window.removeEventListener("online", onOnline);
     window.removeEventListener("offline", onOffline);
   };

@@ -7,7 +7,7 @@ import { normalizeAppearance, isIconView } from "../appearance.js";
 import { applyVendorRuleToItems, gestorSaleCommission, vendorSaleCommission } from "../vendor-rule.js";
 import { wholesaleAvailableIn, wholesaleMinBoxes, wholesaleGestorPct, tierPricePerBox, wholesaleVendorAmount } from "../wholesale-config.js";
 import { getStore } from "../store.js";
-import { subscribeProducts, subscribeStock, subscribeCategories, subscribeBrands, listCards, listManagers, listSales, isUuid, getSuggestedPricePerBox, listWarehouses, resolveEffectiveWarehouse, sumCartCommissions } from "../db.js";
+import { subscribeProducts, subscribeStock, subscribeCategories, subscribeBrands, subscribeRates, listCards, listManagers, listSales, isUuid, getSuggestedPricePerBox, listWarehouses, resolveEffectiveWarehouse, sumCartCommissions } from "../db.js";
 import { formatMoney, generateSaleId, generateSaleCode, CURRENCIES, CURRENCY_LABELS, CARD_BRANDS, getRate } from "../currency.js";
 import { enqueueSale, generateClientRef, requestSync, getPendingCount, getPendingSales, discardQueuedSale } from "../offline-sync.js";
 import { isSupabaseConfiguredAsync } from "../supabase.js";
@@ -17,6 +17,7 @@ import { openScanner, canUseCamera } from "../barcode-scanner.js";
 import { buildCatalogFacets, filterCatalog, NO_CATEGORY, sortOutOfStockLast } from "../catalog-facets.js";
 import { roundCents, rateUSD, usdToNative, summarizeMultiPayment, billPresetsFor, normalizePaymentPreference, applyMnSurcharge, mixRestInMN, normalizeMixSurcharges } from "../payment-utils.js";
 import { getDataAgeMs, formatDataAge } from "../data-freshness.js"; // v5.17: «stock de hace X min»
+import { rateAgeMs, rateAgeChipHtml } from "../rate-age.js"; // v5.45.0: edad de la tasa
 
 const CURRENCY_META = {
   USD: { icon: "$", label: "Efectivo", sublabel: "Dólar", color: "var(--accent-usd)" },
@@ -164,6 +165,29 @@ export function mountSalesView(container, navigate) {
   function multiRates() {
     return applyMnSurcharge(payRates(), currentSurcharge());
   }
+  // v5.45.0: la tasa del día llega SOLA al cobro. Antes el resto en MN usaba
+  // la tasa que hubiera en el estado al abrir la pantalla de ventas: si el
+  // workflow publicaba una tasa nueva mientras se cobraba, el resto quedaba
+  // con la tasa vieja y había que reabrir la pantalla. Ahora: al cambiar la
+  // tasa se recalcula el MN en vivo — salvo que el vendedor lo haya escrito
+  // a mano (mnTouched), que manda; el hint se repinta igual para que se vea.
+  const unsubRates = subscribeRates((rows) => {
+    const before = store.getState().rates?.MN?.updatedAt || 0;
+    store.setRates(rows);
+    if (paymentMode !== "MULTI" || !container.isConnected) return;
+    const changed = (store.getState().rates?.MN?.updatedAt || 0) !== before;
+    if (!mnTouched) {
+      autoFillMN();
+      paintMnAuto();
+      refreshMultiStatus();
+    } else if (changed) {
+      paintMnAuto();
+    }
+  });
+  // La edad de la tasa envejece en pantalla: repinta el chip cada minuto
+  const rateAgeTimer = setInterval(() => {
+    if (container.isConnected && paymentMode === "MULTI") paintMnAuto();
+  }, 60000);
   /** MN por 1 USD (con recargo) o null sin tasa. */
   function mixUsdInMN() {
     const r = rateUSD("MN", multiRates());
@@ -189,7 +213,10 @@ export function mountSalesView(container, navigate) {
     const baseMN = Math.round(1 / base);
     const sc = currentSurcharge();
     // Solo el total: nunca la tasa real ni el recargo por separado
-    return `1 USD = <strong>${baseMN + sc} MN</strong>`;
+    // v5.45.0: + chip con la edad de la tasa (verde ≤ 30 min, ámbar > 30 min)
+    const edad = rateAgeMs(payRates());
+    const chip = edad != null ? ` ${rateAgeChipHtml(edad, { compact: true })}` : "";
+    return `1 USD = <strong>${baseMN + sc} MN</strong>${chip}`;
   }
   function multiSummary() {
     return summarizeMultiPayment(multiPayments, roundCents(cartTotal()), multiRates());
@@ -1996,6 +2023,8 @@ export function mountSalesView(container, navigate) {
     unsubStock();
     unsubCategories();
     unsubBrands();
+    try { unsubRates(); } catch {} // v5.45.0: deja de vigilar la tasa al salir de Ventas
+    clearInterval(rateAgeTimer);
     window.removeEventListener("online", onOnline);
     window.removeEventListener("offline", onOffline);
     unsubSync();
