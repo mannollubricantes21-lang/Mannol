@@ -175,6 +175,38 @@ export function getP75Summary(rows) {
   return out;
 }
 
+// v5.48.0 (Fase 3): p75 POR VERSIÓN de build — la comparación «antes/después»
+// del plan (lazy-load v5.48 vs. lo acumulado hasta v5.47). A partir de las
+// filas de listWebVitals(): { build: { LCP: {p75, n}, INP:…, CLS:… } },
+// builds más nuevos primero.
+export function getP75ByBuild(rows) {
+  const byBuild = {};
+  for (const r of rows || []) {
+    const v = Number(r.value);
+    if (!Number.isFinite(v)) continue;
+    const build = String(r.build || "?");
+    (byBuild[build] ||= {});
+    (byBuild[build][r.metric] ||= []).push(v);
+  }
+  const out = {};
+  for (const [build, metrics] of Object.entries(byBuild)) {
+    out[build] = {};
+    for (const m of ["LCP", "INP", "CLS"]) {
+      const vals = metrics[m] || [];
+      out[build][m] = { p75: __computeP75(vals), n: vals.length };
+    }
+    out[build].__n = (metrics.LCP || []).length + (metrics.INP || []).length + (metrics.CLS || []).length;
+  }
+  // builds nuevos primero (los builds vienen como "5.47.0 (2026-11-30)" o "?")
+  return Object.fromEntries(
+    Object.entries(out).sort((a, b) => {
+      if (a[0] === "?") return 1;
+      if (b[0] === "?") return -1;
+      return b[0].localeCompare(a[0]);
+    })
+  );
+}
+
 export function initTelemetry() {
   if (_started) return;
   _started = true;

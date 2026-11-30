@@ -41,10 +41,12 @@ import { normalizeVendorRule, vendorRuleLabel } from "../vendor-rule.js";
 import { computeSellerEarnings, sellerModeOf, saleVendorCommission, productsWithoutVendorCommission, monthRange, moneyPair } from "../seller-earnings.js";
 import { closureDateKey, aggregateClosuresReport, reportPeriodRange } from "../sales-stats.js";
 import { getGitHubConfig, saveGitHubConfig, testGitHubConnection, isGitHubConfigured } from "../github-storage.js";
-import { mountSettingsView } from "./settings.js";
-import { showProductDialog } from "./product-dialog.js";
-import { mountWholesalePanel } from "./wholesale-admin.js";
-import { mountBackupPanel } from "./backup-admin.js";
+// v5.48.0 (Fase 3): los paneles que vivían en archivos externos (settings,
+// product-dialog, wholesale-admin, backup-admin, error-panel) pasan a IMPORT
+// DINÁMICO: admin.html ya no los descarga al abrir, solo cuando se usan.
+// Los demás paneles son internos de admin.js — partirlos en archivos queda
+// como decisión pendiente documentada en CAMBIOS.md (el admin es 1-2
+// dispositivos y el precache por rol los trae igual).
 import { wholesaleConfigOf } from "../wholesale-config.js";
 
 // Secciones agrupadas por categoría para mejor organización
@@ -89,6 +91,8 @@ const NAV_SECTIONS = [
       { id: "storage", label: "GitHub y fotos", icon: "cloud" },
       { id: "weekend", label: "Fin de semana", icon: "calendar" },
       { id: "backup", label: "Copia de seguridad", icon: "download" },
+      { id: "reset-datos", label: "Reiniciar datos", icon: "trash" }, // v5.49.0
+      { id: "errores", label: "Errores", icon: "alertTriangle" }, // v5.47.0
     ],
   },
 ];
@@ -940,10 +944,13 @@ export function mountAdminView(container, navigateOrUser) {
     return tab ? tab.label : "Admin";
   }
 
-  function renderTabContent() {
+  async function renderTabContent() {
     const content = container.querySelector("#admin-tab-content");
     if (!content) return;
     const myGen = ++tabGeneration;
+    // v5.48.0: tras cada import dinámico se valida la generación — si el
+    // admin cambió de sección mientras llegaba el módulo, no se monta.
+    const stale = () => myGen !== tabGeneration;
     content.innerHTML = `<div class="empty-state"><div class="spinner spinner-lg"></div><p class="text-sm text-muted mt-2">Cargando…</p></div>`;
 
     switch (activeTab) {
@@ -979,7 +986,12 @@ export function mountAdminView(container, navigateOrUser) {
         break;
       case "users": mountUsersPanel(content, myGen); break;
       case "products": mountProductsPanel(content, myGen); break;
-      case "wholesale": mountWholesalePanel(content, { isStale: () => myGen !== tabGeneration }); break;
+      case "wholesale": {
+        const { mountWholesalePanel } = await import("./wholesale-admin.js"); // v5.48.0
+        if (stale()) return;
+        mountWholesalePanel(content, { isStale: () => myGen !== tabGeneration });
+        break;
+      }
       case "categories": mountCategoriesPanel(content, myGen); break;
       case "brands": mountBrandsPanel(content, myGen); break;
       case "warehouses": mountWarehousesPanel(content, myGen); break;
@@ -988,12 +1000,34 @@ export function mountAdminView(container, navigateOrUser) {
       case "cards": mountCardsPanel(content, myGen); break;
       case "warehouseCommissions": mountWarehouseCommissionsPanel(content, myGen); break;
       case "weekend": mountWeekendPanel(content, myGen); break;
-      case "backup": mountBackupPanel(content); break;
+      case "backup": {
+        const { mountBackupPanel } = await import("./backup-admin.js"); // v5.48.0
+        if (stale()) return;
+        mountBackupPanel(content);
+        break;
+      }
+      case "reset-datos": {
+        const { mountDataResetPanel } = await import("./data-reset-admin.js"); // v5.49.0
+        if (stale()) return;
+        mountDataResetPanel(content);
+        break;
+      }
+      case "errores": {
+        const { mountErrorPanel } = await import("./error-panel.js"); // v5.48.0
+        if (stale()) return;
+        mountErrorPanel(content);
+        break;
+      }
       case "transfers": mountTransfersPanel(content, myGen); break;
       case "movements": mountMovementsPanel(content, myGen); break;
       case "closures": mountClosuresPanel(content, myGen); break;
       case "storage": mountStoragePanel(content, myGen); break;
-      case "settings": mountSettingsView(content, navigate || (() => {}), { embedded: true, isStale: () => myGen !== tabGeneration }); break;
+      case "settings": {
+        const { mountSettingsView } = await import("./settings.js"); // v5.48.0
+        if (stale()) return;
+        mountSettingsView(content, navigate || (() => {}), { embedded: true, isStale: () => myGen !== tabGeneration });
+        break;
+      }
       case "rates": mountRatesPanel(content, myGen); break;
       case "profit": mountProfitPanel(content, myGen); break;
       case "audit": mountAuditPanel(content, myGen); break;
@@ -1889,9 +1923,11 @@ export function mountAdminView(container, navigateOrUser) {
         const wrap = content.querySelector("#products-table-wrap");
         if (!wrap) return;
         wrap.querySelectorAll("[data-edit-product]").forEach((btn) => {
-          btn.addEventListener("click", () => {
+          btn.addEventListener("click", async () => {
             const p = products.find((x) => x.id === btn.dataset.editProduct);
-            if (p) showProductDialog(p, categories, reloadProducts, brandCtx);
+            if (!p) return;
+            const m = await import("./product-dialog.js"); // v5.48.0: carga diferida
+            m.showProductDialog(p, categories, reloadProducts, brandCtx);
           });
         });
         wrap.querySelectorAll("[data-stock-product]").forEach((btn) => {
@@ -1967,7 +2003,10 @@ export function mountAdminView(container, navigateOrUser) {
 
       renderTable();
 
-      content.querySelector("#new-product").addEventListener("click", () => showProductDialog(null, categories, reloadProducts, brandCtx));
+      content.querySelector("#new-product").addEventListener("click", async () => {
+        const m = await import("./product-dialog.js"); // v5.48.0: carga diferida
+        m.showProductDialog(null, categories, reloadProducts, brandCtx);
+      });
       content.querySelector("#p-organize").addEventListener("click", () => showOrganizeCatalogDialog({
         products, categories, brands: brandRes.brands, onDone: reloadProducts,
       }));
@@ -2873,6 +2912,11 @@ export function mountAdminView(container, navigateOrUser) {
         toast("El PIN debe tener entre 4 y 8 dígitos numéricos", "error");
         return;
       }
+      // v5.46.0: el PIN de fábrica quedó prohibido
+      if (newPin === "2025") {
+        toast("El PIN 2025 era el de fábrica y ya no se permite: elige otro", "error");
+        return;
+      }
       if (newPin !== confirm) {
         errEl.style.display = 'block';
         toast("Los PINs no coinciden", "error");
@@ -2932,7 +2976,7 @@ export function mountAdminView(container, navigateOrUser) {
               <p class="text-xs text-muted" style="margin:0" id="w-seller-help"></p>
             </div>
             <div class="grid grid-cols-2 gap-2">
-              <div><label class="label label-xs" for="w-pin" id="w-pin-label">${wMode === 'pin' ? 'PIN del vendedor 1' : 'PIN (vacío = acceso libre, mínimo 4 dígitos)'}</label><input class="input" id="w-pin" value="${esc(w.pin || '')}" placeholder="2025" minlength="4" maxlength="8" pattern="[0-9]{4,8}" inputmode="numeric" autocomplete="off" /></div>
+              <div><label class="label label-xs" for="w-pin" id="w-pin-label">${wMode === 'pin' ? 'PIN del vendedor 1' : 'PIN (vacío = usa el PIN global, 4 a 8 dígitos)'}</label><input class="input" id="w-pin" value="${esc(w.pin || '')}" placeholder="4 a 8 dígitos" minlength="4" maxlength="8" pattern="[0-9]{4,8}" inputmode="numeric" autocomplete="off" /></div>
               <div id="w-pin2-wrap"${wMode === 'pin' ? '' : ' hidden'}><label class="label label-xs" for="w-pin2">PIN del vendedor 2</label><input class="input" id="w-pin2" value="${esc(w.seller2Pin || '')}" placeholder="4 a 8 dígitos" minlength="4" maxlength="8" pattern="[0-9]{4,8}" inputmode="numeric" autocomplete="off" /></div>
             </div>
 
@@ -2985,7 +3029,7 @@ export function mountAdminView(container, navigateOrUser) {
         document.querySelector("#w-seller-name-label").firstChild.textContent = nameLabel(m) + " ";
         document.querySelector("#w-seller-weekend-label").firstChild.textContent = name2Label(m) + " ";
         document.querySelectorAll(".wh-sellers-box [data-opt]").forEach((el) => { el.textContent = m === "pin" ? "" : "(opcional)"; });
-        document.querySelector("#w-pin-label").textContent = m === "pin" ? "PIN del vendedor 1" : "PIN (vacío = acceso libre, mínimo 4 dígitos)";
+        document.querySelector("#w-pin-label").textContent = m === "pin" ? "PIN del vendedor 1" : "PIN (vacío = usa el PIN global, 4 a 8 dígitos)";
         document.querySelector("#w-seller-help").textContent = m === "pin"
           ? "Al entrar al almacén se elige quién vende y cada uno pone su PIN. Cada venta cuenta para quien la registró, y cada uno ve solo lo que lleva ganado."
           : m === "weekend"
@@ -3031,6 +3075,11 @@ export function mountAdminView(container, navigateOrUser) {
         if (!data.name || !data.code) { toast("Nombre y código son obligatorios", "error"); return; }
         if (data.pin && !/^\d{4,8}$/.test(data.pin)) {
           toast("El PIN debe tener entre 4 y 8 dígitos numéricos", "error");
+          return;
+        }
+        // v5.46.0: el PIN de fábrica quedó prohibido (almacén y vendedor 2)
+        if (data.pin === "2025" || data.seller2Pin === "2025") {
+          toast("El PIN 2025 era el de fábrica y ya no se permite: elige otro", "error");
           return;
         }
         if (modeVal === "pin") {
@@ -5658,12 +5707,19 @@ export function mountAdminView(container, navigateOrUser) {
           </div>
 
           <div class="card">
-            <div class="card-header"><h3 class="card-title">Tasas manuales (fallback)</h3></div>
-            <div class="card-content">
+            <div class="card-header"><h3 class="card-title">Tasas manuales (USD y EUR)</h3></div>
+            <div class="card-content" style="display:flex;flex-direction:column;gap:0.75rem">
+              <p class="text-xs text-muted" style="margin:0">Escribe aquí la tasa REAL del día (MN por USD y por EUR) cuando elToque no responde o quieres fijarla tú. Los valores de fábrica (320 / 345) no cuentan como tasa.</p>
               <div class="grid grid-cols-2 gap-2">
-                <div><label class="label label-xs">USD manual (MN por USD)</label><input class="input" type="number" id="r-manualUsd" value="${config.manualUsdRate}" /></div>
-                <div><label class="label label-xs">EUR manual (MN por EUR)</label><input class="input" type="number" id="r-manualEur" value="${config.manualEurRate}" /></div>
+                <div><label class="label label-xs">USD manual (MN por USD)</label><input class="input" type="number" id="r-manualUsd" value="${config.manualUsdRate ?? ""}" step="0.01" min="100" /></div>
+                <div><label class="label label-xs">EUR manual (MN por EUR)</label><input class="input" type="number" id="r-manualEur" value="${config.manualEurRate ?? ""}" step="0.01" min="100" /></div>
               </div>
+              <p class="text-xs text-muted" style="margin:0" id="r-manualPreview" aria-live="polite"></p>
+              <label class="flex items-center gap-2" style="cursor:pointer">
+                <input type="checkbox" id="r-forceManual" ${config.forceManual ? "checked" : ""} />
+                <span class="text-sm"><strong>Usar ESTAS tasas</strong> aunque elToque responda (modo manual)</span>
+              </label>
+              <p class="text-xs text-muted" style="margin:0">Activado: la app cobra con estas tasas y «Guardar» las publica a todos los equipos. Desactivado: solo sirven de último recurso si elToque nunca respondió.</p>
             </div>
           </div>
 
@@ -5696,6 +5752,23 @@ export function mountAdminView(container, navigateOrUser) {
         content.querySelector("#r-lblEur").textContent = pct ? "% sobre EUR" : "MN extra por EUR";
       };
       content.querySelector("#r-markupMode").addEventListener("change", syncMarkupLabels);
+      // v5.47.0: vista previa de las tasas manuales ya CON el margen aplicado
+      const updateManualPreview = () => {
+        const el = content.querySelector("#r-manualPreview");
+        if (!el) return;
+        const mode = content.querySelector("#r-markupMode").value;
+        const mk = (id) => parseFloat(content.querySelector(`#${id}`).value) || 0;
+        const fmt = (rawId, mkId) => {
+          const v = parseFloat(content.querySelector(`#${rawId}`).value);
+          if (!Number.isFinite(v) || v <= 0) return "—";
+          return (mode === "PERCENT" ? v * (1 + mk(mkId) / 100) : v + mk(mkId)).toFixed(2);
+        };
+        el.innerHTML = `Con el margen actual: <strong>1 USD = ${fmt("r-manualUsd", "r-markupUsd")} MN</strong> · <strong>1 EUR = ${fmt("r-manualEur", "r-markupEur")} MN</strong>`;
+      };
+      ["r-manualUsd", "r-manualEur", "r-markupUsd", "r-markupEur"].forEach((id) =>
+        content.querySelector(`#${id}`).addEventListener("input", updateManualPreview));
+      content.querySelector("#r-markupMode").addEventListener("change", updateManualPreview);
+      updateManualPreview();
       content.querySelectorAll("[data-markup-fixed]").forEach((b) => b.addEventListener("click", () => {
         content.querySelector("#r-markupMode").value = "FIXED";
         syncMarkupLabels();
@@ -5718,14 +5791,21 @@ export function mountAdminView(container, navigateOrUser) {
       });
 
       content.querySelector("#save-rates").addEventListener("click", async () => {
+        // v5.47.0: la tasa manual de fábrica (320/345) o vacía se guarda como
+        // null — nunca se cobra con los valores de ejemplo.
+        const sanitizeManual = (raw) => {
+          const v = parseFloat(raw);
+          return Number.isFinite(v) && v >= 100 && v < 3000 && v !== 320 && v !== 345 ? v : null;
+        };
         const data = {
           apiUrl: content.querySelector("#r-apiUrl").value,
           apiToken: content.querySelector("#r-apiToken").value || null,
           markupMode: content.querySelector("#r-markupMode").value,
           markupUsd: parseFloat(content.querySelector("#r-markupUsd").value) || 0,
           markupEur: parseFloat(content.querySelector("#r-markupEur").value) || 0,
-          manualUsdRate: parseFloat(content.querySelector("#r-manualUsd").value) || 320,
-          manualEurRate: parseFloat(content.querySelector("#r-manualEur").value) || 345,
+          manualUsdRate: sanitizeManual(content.querySelector("#r-manualUsd").value),
+          manualEurRate: sanitizeManual(content.querySelector("#r-manualEur").value),
+          forceManual: content.querySelector("#r-forceManual").checked,
           cacheTtlMinutes: parseInt(content.querySelector("#r-cacheTtl").value) || 60,
           autoSync: content.querySelector("#r-autoSync").checked,
         };
@@ -5733,6 +5813,9 @@ export function mountAdminView(container, navigateOrUser) {
         btn.disabled = true;
         try {
           await saveRateConfig(data);
+          // v5.47.0: publica ya las filas de tasas (manuales si el modo está
+          // activo, del API si no) para que los equipos no esperen su refresco
+          try { await syncRatesFromElToque(); } catch {}
           toast("Configuración guardada", "success");
           await load();
         } catch (err) {

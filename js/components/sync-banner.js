@@ -17,6 +17,8 @@ import {
   getPendingSales,
   getLastSyncOkAt,
   discardBlockedSale,
+  retryBlockedSale, // v5.47.0: salida para las ventas «para revisar»
+  retryAllBlocked,
   BLOCK_REASONS,
 } from "../offline-sync.js";
 import { getStore } from "../store.js";
@@ -245,6 +247,7 @@ export function openPendingList() {
                 ${s.blockedReason ? `
                   <p class="pending-reason">${esc(BLOCK_REASONS[s.blockedReason] || s.blockedReason)}</p>
                   <div class="pending-item-actions">
+                    <button class="btn btn-primary btn-sm" type="button" data-retry-sale="${esc(s.id)}">${icon("refresh", 14)} Reintentar</button>
                     <button class="btn btn-outline btn-sm" type="button" data-copy-sale="${esc(s.id)}">${icon("copy", 14)} Copiar detalle</button>
                     <button class="btn btn-ghost btn-sm text-danger" type="button" data-discard-sale="${esc(s.id)}">${icon("trash", 14)} Descartar</button>
                   </div>` : ""}
@@ -255,17 +258,34 @@ export function openPendingList() {
     `;
 
   const sendable = all.filter((s) => !s.blockedReason).length;
+  const blockedCount = all.length - sendable;
   const close = showModal({
     title: `${icon("clock", 18)} Ventas en espera`,
     body: `<div class="pending-modal">${body}</div>`,
     footer: `
       ${sendable > 0 && navigator.onLine !== false ? `<button class="btn btn-primary" type="button" data-pending-sync>${icon("refresh", 14)} Subir ahora</button>` : ""}
+      ${blockedCount > 0 ? `<button class="btn btn-outline" type="button" data-pending-retry-all>${icon("refresh", 14)} Reintentar las ${blockedCount} bloqueada${blockedCount === 1 ? "" : "s"}</button>` : ""}
       <button class="btn btn-ghost" type="button" data-pending-close>Cerrar</button>
     `,
   });
   const root = document.querySelector("#modal-container .modal-overlay:last-child") || document;
   root.querySelector("[data-pending-close]")?.addEventListener("click", () => close());
   root.querySelector("[data-pending-sync]")?.addEventListener("click", () => { close(); manualSync(); });
+  // v5.47.0: salida para las bloqueadas — reintentarlas todas de una vez
+  root.querySelector("[data-pending-retry-all]")?.addEventListener("click", () => {
+    const n = retryAllBlocked();
+    toast(n > 0 ? `${n} venta${n === 1 ? "" : "s"} lista${n === 1 ? "" : "s"} para subir de nuevo` : "No hubo ventas que reintentar", n > 0 ? "success" : "info");
+    if (n > 0) { close(); openPendingList(); }
+  });
+  root.querySelectorAll("[data-retry-sale]").forEach((b) => b.addEventListener("click", () => {
+    const s = all.find((x) => x.id === b.dataset.retrySale);
+    if (!s) return;
+    if (retryBlockedSale(s.id)) {
+      toast(`Venta ${s.code} lista para subir de nuevo`, "success");
+      close();
+      openPendingList();
+    }
+  }));
   root.querySelectorAll("[data-copy-sale]").forEach((b) => b.addEventListener("click", async () => {
     const s = all.find((x) => x.id === b.dataset.copySale);
     if (!s) return;

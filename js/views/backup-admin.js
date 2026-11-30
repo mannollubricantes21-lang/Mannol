@@ -1,9 +1,11 @@
 // =====================================================
 // Admin → Configuración → Copia de seguridad (v5.34.0)
 // Descarga todo en un Excel (.xlsx): ventas del período, detalle, productos,
-// stock, almacenes, gestores y cierres de caja.
+// stock, almacenes, gestores, cierres de caja y — desde v5.46.0 — usuarios,
+// ajustes, tasas, tarjetas, traspasos y pagos de comisiones (el esquema
+// completo, sin PIN ni secretos).
 // =====================================================
-import { listWarehouses, listProducts, listAllStockAcrossWarehouses, listManagers, listSalesInRange, listDailyClosures } from "../db.js";
+import { listWarehouses, listProducts, listAllStockAcrossWarehouses, listManagers, listSalesInRange, listDailyClosures, listBackupExtras } from "../db.js";
 import { buildBackupSheets } from "../backup.js";
 import { downloadXlsx } from "../xlsx-lite.js";
 import { toast, icon } from "../ui.js";
@@ -17,7 +19,7 @@ export function mountBackupPanel(content) {
     <div class="card bk">
       <div class="card-header"><h3 class="card-title">${icon("download", 16)} Copia de seguridad</h3></div>
       <div class="card-content" style="display:flex;flex-direction:column;gap:0.875rem">
-        <p class="text-sm" style="margin:0;max-width:60ch">Descarga un Excel con todo: <strong>ventas</strong> (y el detalle de cada una), <strong>productos</strong>, <strong>stock</strong> de cada almacén, <strong>almacenes</strong>, <strong>gestores</strong> y <strong>cierres de caja</strong>. Guárdalo en otro sitio (correo, Drive, memoria) una vez al mes.</p>
+        <p class="text-sm" style="margin:0;max-width:60ch">Descarga un Excel con TODO: <strong>ventas</strong> (y el detalle de cada una), <strong>productos</strong>, <strong>stock</strong> de cada almacén, <strong>almacenes</strong>, <strong>gestores</strong>, <strong>cierres de caja</strong> y, desde v5.46.0, <strong>usuarios</strong>, <strong>ajustes</strong>, <strong>tasas</strong>, <strong>tarjetas</strong>, <strong>traspasos</strong> y <strong>pagos de comisiones</strong> — con esto una base nueva se reconstruye entera. Por seguridad NO incluye PINs ni el token de elToque. Guárdalo en otro sitio (correo, Drive, memoria) una vez al mes.</p>
         <div class="bk-range">
           <div><label class="label label-xs" for="bk-from">Ventas desde</label><input class="input" type="date" id="bk-from" value="${ymd(start)}" /></div>
           <div><label class="label label-xs" for="bk-to">hasta</label><input class="input" type="date" id="bk-to" value="${ymd(today)}" /></div>
@@ -39,14 +41,15 @@ export function mountBackupPanel(content) {
     btn.disabled = true;
     status.textContent = "Reuniendo los datos…";
     try {
-      const [warehouses, products, stock, managers, sales, closures] = await Promise.all([
+      const [warehouses, products, stock, managers, sales, closures, extras] = await Promise.all([
         listWarehouses(), listProducts(), listAllStockAcrossWarehouses(), listManagers(),
         listSalesInRange({ from, to }), listDailyClosures({ limit: 5000 }),
+        listBackupExtras(), // v5.46.0: esquema completo; cada tabla falla solo si no está disponible
       ]);
       if (sales === null) throw new Error("No se pudieron leer las ventas (¿sin conexión?)");
-      const sheets = buildBackupSheets({ warehouses, products, stock, managers, sales, closures, from, to, now: Date.now() });
+      const sheets = buildBackupSheets({ warehouses, products, stock, managers, sales, closures, from, to, now: Date.now(), ...extras });
       downloadXlsx(`mannol-copia-${f}-a-${t}.xlsx`, sheets);
-      status.textContent = `Listo: ${sales.length} ventas, ${products.length} productos, ${(stock || []).length} filas de stock.`;
+      status.textContent = `Listo: ${sales.length} ventas, ${products.length} productos, ${(stock || []).length} filas de stock, ${(extras.users || []).length} usuarios, ${(extras.cards || []).length} tarjetas.`;
       toast("Copia descargada", "success");
     } catch (err) {
       status.textContent = "";

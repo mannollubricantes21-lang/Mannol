@@ -297,6 +297,7 @@ export const DEMO_RATE_CONFIG = {
   markupEur: 10,
   manualUsdRate: 320,
   manualEurRate: 345,
+  forceManual: false, // v5.47.0: el modo manual (usar estas tasas siempre) apagado de fábrica
   lastSyncAt: Date.now() - 3600000,
   lastUsdRate: 305,
   lastEurRate: 332,

@@ -49,3 +49,24 @@ tendría que leerlos todos). El diseño acordado: los fallos globales van al
 de backup**; el toast queda para lo que el usuario inició (guardar, instalar,
 sincronizar manual). Si en C4 el equipo prefiere «un solo aviso» al caer la
 red, es un cambio pequeño y decidible después.
+
+## 5. Registro de ejecución (v5.48.0 — cierre de la auditoría)
+
+La auditoría (docs/AUDITORIA-UX-WCAG-2026-11-28.md) quedó con TODO lo
+automatizable cerrado (axe en cero violaciones); esta sección es el acta del
+protocolo manual. Ejecutar los 4 casos (C1–C4) con el lector de pantalla del
+equipo real y anotar el resultado. UNA fila por intento.
+
+| Fecha | Equipo / lector | Versión | Casos OK | Hallazgos | Quién |
+|---|---|---|---|---|---|
+| 【fecha】 | 【p. ej. «Android 14 / TalkBack»】 | v5.48.0 | C1 ☐ C2 ☐ C3 ☐ C4 ☐ | 【ninguno / describir】 | 【nombre】 |
+| | | | | | |
+
+**Al terminar:**
+- Todo OK → marcar P2-8 como verificado en la auditoría y borrar esta nota.
+- Algo falla → corregir el ARIA correspondiente y repetir solo esa fila.
+
+> Nota v5.48: el «antes/después» de rendimiento de la Fase 3 (lazy-load +
+> precache por rol) se mide en el panel **Admin → Errores → «Rendimiento de
+> campo»** — p75 de LCP/INP/CLS agrupado por versión sobre los datos
+> acumulados en `web_vitals` desde v5.40.

@@ -37,9 +37,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # v5.46.0 — Puerta de calidad: el bump solo corre si la suite está en verde.
+  # En workflow_dispatch (bump manual) los tests se saltan A PROPÓSITO: es el
+  # bypass documentado para un cambio urgente.
+  tests:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run
+      # v5.48.0: el bump también exige ESLint sin errores (tarea 1, Fase 1)
+      - run: npm run lint
+
   stamp:
-    # No re-estampar sobre un commit del propio bot
-    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
+    # No re-estampar sobre un commit del propio bot. Con tests fallidos, el
+    # bump queda bloqueado (salvo bump manual, que salta los tests a propósito).
+    if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[skip ci]') && (needs.tests.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

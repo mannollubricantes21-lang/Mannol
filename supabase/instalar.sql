@@ -89,7 +89,11 @@ alter table public.warehouses enable row level security;
 -- (settings va después de warehouses: tiene una clave foránea a almacenes)
 create table if not exists public.settings (
   id text primary key default 'global',
-  pin_code text not null default '2025',
+  -- v5.46.0: SIN valor por defecto trivial. Antes nacía '2025' y era la puerta
+  -- de entrada de toda base nueva. El admin define este PIN en Ajustes; hasta
+  -- entonces un almacén sin PIN propio responde no_pin_configured (la app lo
+  -- explica: hay que configurarlo, no es un «PIN incorrecto»).
+  pin_code text,
   -- v5.17: hash del PIN. El PIN en claro no se lee desde anon: se valida
   -- en el servidor con verify_warehouse_pin() (ver policies.sql).
   pin_salt text,
@@ -2363,13 +2367,18 @@ drop policy if exists "rates_read_anyone" on public.rates;
 create policy "rates_read_anyone" on public.rates
   for select to anon, authenticated using (true);
 
+-- v5.46.0: escritura SOLO admin. Antes cualquier usuario activo podía cambiar
+-- la tasa (y con ella el margen del pago mixto) desde la consola. La sincronía
+-- con elToque la escribe el workflow de GitHub con service_role (que salta
+-- RLS), y la tasa manual se fija desde Admin → Tasas, así que el flujo real
+-- no cambia. El registro de intentos queda en la auditoría de la app.
 drop policy if exists "rates_write_authed" on public.rates;
-create policy "rates_write_authed" on public.rates
-  for insert to authenticated with check (public.is_active_user());
+create policy "rates_write_admin" on public.rates
+  for insert to authenticated with check (public.is_admin());
 
 drop policy if exists "rates_update_authed" on public.rates;
-create policy "rates_update_authed" on public.rates
-  for update to authenticated using (public.is_active_user()) with check (public.is_active_user());
+create policy "rates_update_admin" on public.rates
+  for update to authenticated using (public.is_admin()) with check (public.is_admin());
 
 -- =====================================================
 -- 4. warehouses — lectura pública, escritura admin
@@ -3588,4 +3597,116 @@ create policy "web_vitals_admin_read" on public.web_vitals
 
 create index if not exists idx_web_vitals_metric_time on public.web_vitals (metric, created_at desc);
 
+
+-- ############################################################
+-- ## v5.46.0 — Endurecimiento: PIN sin valor trivial + tasas solo admin
+-- ##
+-- ## Para bases YA EXISTENTES (el script se puede volver a ejecutar: no borra
+-- ## datos). Para bases nuevas las definiciones de arriba ya nacen así.
+-- ############################################################
+
+-- 1) settings.pin_code deja de ser NOT NULL con default '2025'.
+--    OJO: los PIN ya guardados NO se tocan (cambiarlos dejaría a la gente
+--    fuera). Solo las filas NUEVAS nacen sin PIN trivial.
+alter table public.settings alter column pin_code drop not null;
+
+-- (Opcional, solo si querés rotar el PIN global de una base que sigue con el
+--  de fábrica — descomentalo y pon el PIN que quieras ANTES de correr esto:)
+-- update public.settings set pin_code = 'TU_PIN_NUEVO'
+--   where id = 'global' and pin_code = '2025';
+
+-- 2) rates: escritura solo admin (la lectura sigue pública; la sincronización
+--    automática usa SUPABASE_SERVICE_ROLE_KEY, que salta RLS).
+drop policy if exists "rates_write_authed" on public.rates;
+drop policy if exists "rates_write_admin" on public.rates;
+create policy "rates_write_admin" on public.rates
+  for insert to authenticated with check (public.is_admin());
+
+drop policy if exists "rates_update_authed" on public.rates;
+drop policy if exists "rates_update_admin" on public.rates;
+create policy "rates_update_admin" on public.rates
+  for update to authenticated using (public.is_admin()) with check (public.is_admin());
+
 notify pgrst, 'reload schema';
+
+
+-- ############################################################
+-- ## v5.47.0 — Fase 2: modo de tasa manual + error_log
+-- ##
+-- ## Para bases YA EXISTENTES (idempotente: se puede repetir). Para bases
+-- ## nuevas las definiciones de arriba ya nacen así.
+-- ############################################################
+
+-- 1) rate_config.force_manual — modo manual de tasas. Con true, la app cobra
+--    con las tasas escritas a mano en Admin → Tasas aunque elToque/GitHub
+--    responda (p. ej. elToque caído o con una tasa que no corresponde).
+alter table public.rate_config
+  add column if not exists force_manual boolean not null default false;
+
+-- La lectura de rate_config es POR COLUMNA (v5.32): añadir la nueva a la lista
+grant select (id, api_url, markup_mode, markup_usd, markup_eur, manual_usd_rate, manual_eur_rate,
+              last_sync_at, last_usd_rate, last_eur_rate, cache_ttl_minutes, auto_sync, force_manual)
+  on public.rate_config to anon, authenticated;
+
+-- 2) error_log — los errores de JavaScript de cada equipo suben acá (Fase 2).
+--    Inserta CUALQUIERA (los errores pasan antes de iniciar sesión); lee y
+--    borra SOLO el admin (panel Admin → Errores). Sin columnas con datos de
+--    venta: solo el fallo técnico y el contexto de versión.
+create table if not exists public.error_log (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('runtime','promise','manual')),
+  message text not null check (length(message) <= 300),
+  source text check (source is null or length(source) <= 120),
+  line integer not null default 0,
+  app_version text,
+  app_hash text,
+  role text,
+  warehouse_code text,
+  user_agent text check (user_agent is null or length(user_agent) <= 180),
+  count integer not null default 1,
+  first_seen timestamptz not null default now(),
+  last_seen timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+alter table public.error_log enable row level security;
+
+drop policy if exists "error_log_insert_anyone" on public.error_log;
+create policy "error_log_insert_anyone" on public.error_log
+  for insert to anon, authenticated with check (true);
+drop policy if exists "error_log_admin_read" on public.error_log;
+create policy "error_log_admin_read" on public.error_log
+  for select to authenticated using (public.is_admin());
+drop policy if exists "error_log_admin_delete" on public.error_log;
+create policy "error_log_admin_delete" on public.error_log
+  for delete to authenticated using (public.is_admin());
+
+create index if not exists idx_error_log_last_seen on public.error_log (last_seen desc);
+create index if not exists idx_error_log_message on public.error_log (message);
+
+notify pgrst, 'reload schema';
+
+-- ============================================================
+-- v5.49.0 · Policies de borrado para el «Reinicio de datos»
+-- El panel Admin → «Reiniciar datos» borra ventas, comisiones, traspasos
+-- y telemetría. Estas cinco tablas no tenían policy de delete; solo el
+-- admin puede borrar (ni gestores ni vendedores).
+-- ============================================================
+drop policy if exists "daily_closures_delete_admin" on public.daily_closures;
+create policy "daily_closures_delete_admin" on public.daily_closures
+  for delete to authenticated using (public.is_admin());
+
+drop policy if exists "transfer_requests_delete_admin" on public.transfer_requests;
+create policy "transfer_requests_delete_admin" on public.transfer_requests
+  for delete to authenticated using (public.is_admin());
+
+drop policy if exists "stock_movements_delete_admin" on public.stock_movements;
+create policy "stock_movements_delete_admin" on public.stock_movements
+  for delete to authenticated using (public.is_admin());
+
+drop policy if exists "web_vitals_delete_admin" on public.web_vitals;
+create policy "web_vitals_delete_admin" on public.web_vitals
+  for delete to authenticated using (public.is_admin());
+
+drop policy if exists "pin_attempts_delete_admin" on public.pin_attempts;
+create policy "pin_attempts_delete_admin" on public.pin_attempts
+  for delete to authenticated using (public.is_admin());

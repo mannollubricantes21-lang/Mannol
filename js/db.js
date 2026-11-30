@@ -228,6 +228,8 @@ import {
 import { slugify, normalizeKey } from "./catalog-facets.js";
 import { readQueue, subscribeQueue, mergePendingSales, applyPendingToStock } from "./offline-queue.js";
 import { recordDataOk } from "./data-freshness.js"; // v5.17: frescura de datos para el banner de estado
+// v5.47.0: modo manual de tasas (puras, en su propio módulo para probarlas)
+import { applyMarkup, realManual, FACTORY_MANUAL, manualOverrideActive, computeManualUsdEur } from "./rate-mode.js";
 
 const noopUnsub = () => {};
 
@@ -657,12 +659,16 @@ export async function getSettingsAdmin() {
     if (data) {
       const r = row(data);
       const merged = { ...DEFAULT_SETTINGS, ...r };
+      // v5.46.0: un PIN vacío/null en la BD se muestra VACÍO en el panel (antes
+      // se simulaba '2025' y el admin lo guardaba sin querer, propagando el PIN
+      // de fábrica). El global vacío = los almacenes sin PIN propio quedan sin
+      // acceso hasta que el admin defina uno — y la app lo dice claro.
       if (r.pinCode == null || String(r.pinCode).trim() === "") {
-        merged.pinCode = DEFAULT_SETTINGS.pinCode;
+        merged.pinCode = "";
       }
       return { ...merged };
     }
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, pinCode: "" };
   } catch (err) {
     console.warn("getSettingsAdmin failed:", err);
     return getSettings();
@@ -2507,14 +2513,17 @@ export function subscribeRates(cb) {
         console.error("refresh rates failed:", err);
         table = mirrorLoad("rates") || []; // v5.37.0: sin conexión, las últimas tasas
       }
-      // La de GitHub (tasa.json) si es más nueva que la de la tabla
-      try {
-        const tasa = await fetchPublishedTasa();
-        // v5.39.0: solo cuentan las filas de una fuente real; una fila «manual» (p. ej. 320 + 10)
-        // con fecha nueva tapaba la tasa publicada y se quedaba para siempre
-        const tableT = Math.max(0, ...table.filter((r) => isRealSource(r.source)).map((r) => (typeof r.updatedAt === "number" ? r.updatedAt : Date.parse(r.updatedAt) || 0)));
-        if (tasa && tasa.updatedAt > tableT) { cb(await ratesFromTasa(tasa)); return; }
-      } catch {}
+      // La de GitHub (tasa.json) si es más nueva que la de la tabla.
+      // v5.47.0: en modo manual, tasa.json NO manda — manda lo que fijó el admin.
+      if (!manualOverrideActive(await getRateConfig())) {
+        try {
+          const tasa = await fetchPublishedTasa();
+          // v5.39.0: solo cuentan las filas de una fuente real; una fila «manual» (p. ej. 320 + 10)
+          // con fecha nueva tapaba la tasa publicada y se quedaba para siempre
+          const tableT = Math.max(0, ...table.filter((r) => isRealSource(r.source)).map((r) => (typeof r.updatedAt === "number" ? r.updatedAt : Date.parse(r.updatedAt) || 0)));
+          if (tasa && tasa.updatedAt > tableT) { cb(await ratesFromTasa(tasa)); return; }
+        } catch {}
+      }
       // La tabla `rates` puede estar vacía y tasa.json sin publicar: sin MN no
       // se puede cobrar el resto en pesos, así que se usa la tasa de Admin → Tasas.
       cb(await ensureMnRate(table));
@@ -2546,13 +2555,12 @@ export async function saveRate(rate) {
 // elTOQUE en «tasa.json», junto a la app. Basta el secreto ELTOQUE_API_KEY:
 // cada equipo la lee de ahí y le suma el margen de Admin → Tasas.
 // =====================================================
+// v5.47.0: okRate / FACTORY_MANUAL / realManual / applyMarkup viven ahora en
+// js/rate-mode.js (puras, con el modo manual). okRate sigue local por ser
+// específica de esta sección.
+// =====================================================
 const okRate = (v) => Number.isFinite(v) && v > 100 && v < 3000;
 
-// v5.39.0: 320 / 345 son los valores de fábrica de «tasa manual» y 305 / 332
-// los de ejemplo: nunca son una tasa real. Antes se cobraba con ellos (320 + 10
-// = 330 MN cuando el USD real ya estaba en ~980).
-const FACTORY_MANUAL = { usd: 320, eur: 345 };
-const realManual = (v, factory) => (okRate(Number(v)) && Number(v) !== factory ? Number(v) : null);
 /** Última tasa REAL de elTOQUE guardada en la configuración (o null). */
 function realLastRates(cfg) {
   const placeholder = cfg.lastUsdRate === DEMO_RATE_CONFIG.lastUsdRate && cfg.lastEurRate === DEMO_RATE_CONFIG.lastEurRate;
@@ -2598,6 +2606,16 @@ const hasMnRate = (list) => (list || []).some((r) => r && r.currency === "MN" &&
  * configuración (o la manual de Admin → Tasas) más el margen.
  */
 async function ensureMnRate(list) {
+  // v5.47.0: con el modo manual ACTIVO las tasas fijadas por el admin mandan
+  // SIEMPRE (aunque la tabla tenga filas del API). Fuera del modo manual,
+  // todo sigue igual que siempre.
+  let forced = null;
+  try { forced = computeManualUsdEur(await getRateConfig()); } catch {}
+  if (forced) {
+    const t = Date.now();
+    const row = (currency, rateUSD) => ({ id: currency, currency, rateUSD, source: "manual", updatedAt: t });
+    return [row("USD", 1), row("MN", 1 / forced.usd), row("EUR", forced.eur / forced.usd), row("TRANSFERENCIA", 1 / forced.usd)];
+  }
   if (hasMnRate(list)) return list;
   try {
     const cfg = await getRateConfig();
@@ -2620,8 +2638,25 @@ export async function getTodayRates() {
   const demo = await isDemo();
   if (demo) return { ...DEMO_TODAY_RATES };
 
+  const cfg0 = await getRateConfig();
+  // v5.47.0: modo manual — el admin fijó las tasas a mano: esas son las VIGENTES
+  const manual = computeManualUsdEur(cfg0);
+  if (manual) {
+    return {
+      usd: manual.usd,
+      eur: manual.eur,
+      rawUsd: null,
+      rawEur: manual.rawEur,
+      source: "manual",
+      forcedManual: true,
+      lastSyncAt: cfg0.lastSyncAt,
+      markupMode: cfg0.markupMode,
+      markupUsd: cfg0.markupUsd,
+      markupEur: cfg0.markupEur,
+    };
+  }
   // v5.37.0: si GitHub publicó una tasa más nueva que la guardada, manda esa
-  const [cfg0, tasa] = await Promise.all([getRateConfig(), fetchPublishedTasa()]);
+  const tasa = await fetchPublishedTasa();
   if (tasa && (tasa.updatedAt > (Number(cfg0.lastSyncAt) || 0) || !realLastRates(cfg0).usd)) {
     const rawEur = tasa.eur || cfg0.lastEurRate || null;
     return {
@@ -2649,12 +2684,18 @@ export async function getTodayRates() {
   }
 
   const reloaded = await getRateConfig();
-  if (reloaded.lastUsdRate && reloaded.lastEurRate) {
+  // v5.48.0: la última tasa del API solo cuenta si es REAL — los valores de
+  // muestra (305/332) que una base nueva pudo copiar del demo NO se cobran.
+  // La rama de tasa.json ya filtraba esto (v5.39); esta rama se le escapaba
+  // y cobraba 305+10=315 MN. Lo encontró el test de Fase 3
+  // (tests/db-offline-v548.test.js).
+  const last = realLastRates(reloaded);
+  if (last.usd && last.eur) {
     return {
-      usd: applyMarkup(reloaded.lastUsdRate, reloaded.markupMode, reloaded.markupUsd),
-      eur: applyMarkup(reloaded.lastEurRate, reloaded.markupMode, reloaded.markupEur),
-      rawUsd: reloaded.lastUsdRate,
-      rawEur: reloaded.lastEurRate,
+      usd: applyMarkup(last.usd, reloaded.markupMode, reloaded.markupUsd),
+      eur: applyMarkup(last.eur, reloaded.markupMode, reloaded.markupEur),
+      rawUsd: last.usd,
+      rawEur: last.eur,
       source: "api",
       lastSyncAt: reloaded.lastSyncAt,
       markupMode: reloaded.markupMode,
@@ -2662,12 +2703,17 @@ export async function getTodayRates() {
       markupEur: reloaded.markupEur,
     };
   }
-  // Fallback manual
+  // Fallback manual (último recurso: ni tabla ni tasa.json ni elToque).
+  // v5.47.0: también con margen, igual que el resto — antes salía cruda.
+  const fbUsd = realManual(reloaded.manualUsdRate, FACTORY_MANUAL.usd);
+  const fbEur = realManual(reloaded.manualEurRate, FACTORY_MANUAL.eur);
+  const fbUsdApplied = applyMarkup(fbUsd, reloaded.markupMode, reloaded.markupUsd);
+  const fbEurApplied = (fbEur && applyMarkup(fbEur, reloaded.markupMode, reloaded.markupEur)) || fbUsdApplied;
   return {
-    usd: reloaded.manualUsdRate,
-    eur: reloaded.manualEurRate,
-    rawUsd: null,
-    rawEur: null,
+    usd: fbUsdApplied,
+    eur: fbEurApplied,
+    rawUsd: fbUsd,
+    rawEur: fbEur,
     source: "manual",
     lastSyncAt: reloaded.lastSyncAt,
     markupMode: reloaded.markupMode,
@@ -2677,7 +2723,7 @@ export async function getTodayRates() {
 }
 
 // v5.32.0: el token de elToque NO se lee con la tabla (solo el admin, por RPC)
-const RATE_CONFIG_COLUMNS = "id, api_url, markup_mode, markup_usd, markup_eur, manual_usd_rate, manual_eur_rate, last_sync_at, last_usd_rate, last_eur_rate, cache_ttl_minutes, auto_sync";
+const RATE_CONFIG_COLUMNS = "id, api_url, markup_mode, markup_usd, markup_eur, manual_usd_rate, manual_eur_rate, last_sync_at, last_usd_rate, last_eur_rate, cache_ttl_minutes, auto_sync, force_manual";
 const isMissingFn = (e) => !!e && (e.code === "PGRST202" || e.code === "42883" || /could not find the function|does not exist/i.test(e.message || ""));
 
 /** Token de elToque: solo lo devuelve al admin (null para los demás). */
@@ -2745,17 +2791,24 @@ export async function saveRateConfig(config) {
     console.error("saveRateConfig failed:", err);
   }
 }
-
-function applyMarkup(rawRate, mode, markup) {
-  if (!rawRate || rawRate <= 0 || !Number.isFinite(rawRate)) return null;
-  if (mode === "PERCENT") return rawRate * (1 + markup / 100);
-  return rawRate + markup; // FIXED
-}
+// applyMarkup vive en js/rate-mode.js (import arriba) — v5.47.0
 
 // Sync rates from elToque API
 export async function syncRatesFromElToque() {
   const config = await getRateConfig({ withToken: true });
   const now = Date.now();
+  // v5.47.0: modo manual — el admin fijó las tasas a mano: se publican ESAS
+  // (filas source=manual, así los vendedores las ven al refrescar) y NO se
+  // consulta elToque.
+  const manual = computeManualUsdEur(config);
+  if (manual) {
+    await saveRate({ id: "USD", currency: "USD", rateUSD: 1, source: "manual", updatedAt: now });
+    await saveRate({ id: "MN", currency: "MN", rateUSD: 1 / manual.usd, source: "manual", updatedAt: now });
+    await saveRate({ id: "EUR", currency: "EUR", rateUSD: manual.eur / manual.usd, source: "manual", updatedAt: now });
+    await saveRate({ id: "TRANSFERENCIA", currency: "TRANSFERENCIA", rateUSD: 1 / manual.usd, source: "manual", updatedAt: now });
+    await saveRateConfig({ lastSyncAt: now, lastUsdRate: manual.rawUsd, lastEurRate: manual.rawEur });
+    return { source: "manual", usd: manual.rawUsd, eur: manual.rawEur, forced: true };
+  }
   let newUsd = null;
   let newEur = null;
   let source = "manual";
@@ -4572,6 +4625,133 @@ export async function listSellerPayouts(year, month) {
   } catch (err) {
     console.warn("listSellerPayouts failed:", err);
     return null; // null = no se pudo leer (¿falta el SQL de la v5.34?)
+  }
+}
+
+// =====================================================
+// v5.46.0 — Datos para la copia de seguridad COMPLETA (Admin → Copia de
+// seguridad). Trae en un solo objeto las tablas que faltaban en el Excel:
+// usuarios, ajustes (SIN PIN), tasas, config de tasas (SIN api_token),
+// tarjetas (con last4, nunca el número completo), movimientos de tarjeta,
+// traspasos, solicitudes de traspaso y pagos de comisiones.
+// Cada tabla falla SOLO: si una no está disponible (RLS, sin conexión, SQL
+// pendiente), su clave viene [] y el resto del backup se genera igual.
+// @returns {Promise<{users:Array, settings:Array, rates:Array, rateConfig:Array, cards:Array, cardMovements:Array, stockTransfers:Array, transferRequests:Array, commissionPayouts:Array, sellerPayouts:Array}>}
+// =====================================================
+export async function listBackupExtras() {
+  const empty = { users: [], settings: [], rates: [], rateConfig: [], cards: [], cardMovements: [], stockTransfers: [], transferRequests: [], commissionPayouts: [], sellerPayouts: [] };
+  if (await isDemo()) return empty;
+  const s = await sb();
+  if (!s) return empty;
+  // Una tabla caída no tira abajo la copia: se registra y su hoja sale vacía.
+  const safe = async (label, run) => {
+    try { return (await run()) || []; }
+    catch (err) { console.warn(`backup: ${label} no disponible:`, err?.message || err); return []; }
+  };
+  const one = async (label, query) => safe(label, async () => {
+    const { data, error } = await slowGuard(query, label);
+    if (error) throw error;
+    return data ? rows([data]) : [];
+  });
+  const many = async (label, query) => safe(label, async () => {
+    const { data, error } = await query;
+    if (error) throw error;
+    return rows(data || []);
+  });
+  const [users, settings, rates, rateConfig, cards, cardMovements, stockTransfers, transferRequests, commissionPayouts, sellerPayouts] = await Promise.all([
+    safe("users", () => listUsers()),
+    one("settings", s.from("settings")
+      .select("id, business_name, el_toque_enabled, el_toque_markup, last_rate_sync, weekend_warehouse_id, weekend_redirect_enabled, mix_surcharge_options, mix_surcharge_default")
+      .eq("id", "global").maybeSingle()),
+    many("rates", slowGuard(s.from("rates").select("*").order("currency"), "rates")),
+    one("rate_config", s.from("rate_config")
+      .select("id, api_url, markup_mode, markup_usd, markup_eur, manual_usd_rate, manual_eur_rate, last_sync_at, last_usd_rate, last_eur_rate, cache_ttl_minutes, auto_sync, force_manual")
+      .eq("id", "default").maybeSingle()),
+    safe("cards", () => listCards()),
+    many("card_movements", s.from("card_movements")
+      .select("id, card_id, movement_type, amount, currency, note, sale_id, user_id, user_name, created_at")
+      .order("created_at", { ascending: true }).limit(20000)),
+    safe("stock_transfers", () => listStockTransfers()),
+    safe("transfer_requests", () => listTransferRequests()),
+    many("commission_payouts", s.from("commission_payouts")
+      .select("id, manager_id, year, month, paid_at, paid_by")
+      .order("paid_at", { ascending: true })),
+    many("seller_payouts", s.from("seller_payouts")
+      .select("id, warehouse_id, shift_key, seller_name, year, month, amount_usd, amount_mn, paid_at, paid_by")
+      .order("paid_at", { ascending: true })),
+  ]);
+  return { users, settings, rates, rateConfig, cards, cardMovements, stockTransfers, transferRequests, commissionPayouts, sellerPayouts };
+}
+
+// =====================================================
+// v5.47.0 — Registro de errores (tabla error_log): la suben los equipos desde
+// js/error-report.js y la lee el panel Admin → Errores. RLS: inserta
+// cualquiera (los errores pasan antes de iniciar sesión), lee y borra SOLO
+// el admin.
+// =====================================================
+
+/** Sube un lote de errores ({kind,message,source,line,at,lastSeen,count,appVersion,appHash,userAgent}). @returns {Promise<boolean>} */
+export async function uploadErrorEntries(entries) {
+  const list = (Array.isArray(entries) ? entries : []).filter((e) => e && e.message);
+  if (list.length === 0) return true;
+  const s = await sb();
+  if (!s) return false;
+  try {
+    const rows = list.map((e) => ({
+      // la BD solo acepta runtime|promise|manual; los «error» de window.onerror son runtime
+      kind: e.kind === "promise" || e.kind === "manual" ? e.kind : "runtime",
+      message: String(e.message).slice(0, 300),
+      source: e.source ? String(e.source).slice(0, 120) : null,
+      line: Math.max(0, Number(e.line) || 0),
+      app_version: e.appVersion ? String(e.appVersion).slice(0, 20) : null,
+      app_hash: e.appHash ? String(e.appHash).slice(0, 40) : null,
+      user_agent: e.userAgent ? String(e.userAgent).slice(0, 180) : null,
+      count: Math.max(1, Number(e.count) || 1),
+      first_seen: new Date(Number(e.at) || Date.now()).toISOString(),
+      last_seen: new Date(Number(e.lastSeen) || Number(e.at) || Date.now()).toISOString(),
+    }));
+    const { error } = await s.from("error_log").insert(rows);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn("[error_log] subida falló:", err?.message || err);
+    return false;
+  }
+}
+
+/**
+ * Últimos errores subidos por TODOS los equipos (solo admin).
+ * @returns {Promise<Array|null>} null = no se pudo leer (¿SQL pendiente o sin sesión?)
+ */
+export async function listErrorLog({ limit = 200 } = {}) {
+  if (await isDemo()) return [];
+  const s = await sb();
+  if (!s) return null;
+  try {
+    const { data, error } = await s.from("error_log")
+      .select("*")
+      .order("last_seen", { ascending: false })
+      .limit(limit);
+    if (error) throw error;
+    return rows(data || []);
+  } catch (err) {
+    console.warn("listErrorLog failed:", err?.message || err);
+    return null;
+  }
+}
+
+/** Borra errores con más de N días (por defecto 30). @returns {Promise<number>} borrados, o -1 si falló */
+export async function clearOldErrorLog(days = 30) {
+  const s = await sb();
+  if (!s) return -1;
+  try {
+    const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+    const { error, count } = await s.from("error_log").delete().lt("last_seen", cutoff);
+    if (error) throw error;
+    return count || 0;
+  } catch (err) {
+    console.warn("clearOldErrorLog failed:", err?.message || err);
+    return -1;
   }
 }
 

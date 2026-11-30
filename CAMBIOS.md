@@ -1,5 +1,348 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.49.0 (2026-11-30) — Nuevo: «Reiniciar datos» en Administración para empezar de cero
+
+> Una opción que el negocio pidió explícitamente: borrar TODAS las ventas,
+> comisiones, traspasos y demás datos de operación para empezar un período
+> limpio, sin tocar la configuración. Está en **Admin → Configuración →
+> Reiniciar datos** y lleva cuatro candados:
+
+- **Copia obligatoria antes de borrar:** el botón grande primero genera y
+  DESCARGA un Excel completo (todo el esquema, desde el principio) y solo
+  después borra. Si la copia no se puede generar (sin conexión), no borra nada.
+- **Confirmación escrita:** hay que marcar los grupos que se borran, escribir
+  la palabra BORRAR y aceptar la casilla de irreversible.
+- **Grupos separados:** ventas y cierres de caja · comisiones y pagos ·
+  tarjetas de cobro (DESmarcado por defecto: borra saldos que los clientes
+  deben) · traspasos y movimientos de inventario · reportes de errores y
+  telemetría. Cada grupo muestra cuántas filas tiene. El stock ACTUAL,
+  productos, usuarios, gestores, almacenes, tasas y ajustes NO se tocan.
+- **Orden seguro por claves foráneas:** primero liquidaciones, movimientos y
+  cierres; después ventas y tarjetas (probado en tests con un Supabase
+  simulado: si una tabla falla, no se toca la siguiente y el error explica
+  qué hacer).
+
+- **SQL de una sola vez para bases viejas:** 5 tablas no tenían policy de
+  borrado (daily_closures, transfer_requests, stock_movements, web_vitals,
+  pin_attempts). Nueva `supabase/reinicio-datos-v549.sql` para pegar una vez
+  en bases instaladas antes de esta versión (el panel muestra el SQL para
+  copiar con un botón). `instalar.sql` ya lo lleva integrado para bases
+  nuevas. Solo el admin borra.
+- **La cola offline local también se vacía** tras el borrado (nuevo
+  clearQueue en offline-queue.js), para que este equipo no quede con ventas
+  pendientes que ya no existen en la base.
+- Tests: 16 nuevos en tests/data-reset-v549.test.js (grupos, orden, RLS
+  simulado, confirmación). Suite completa: **590 tests en verde (71
+  archivos) + ESLint 0 errores**.
+- Módulos: js/data-reset.js (lógica) y js/views/data-reset-admin.js (panel),
+  con precache por rol admin.
+
+## v5.48.0 (2026-11-30) — Fase 3 del plan: carga diferida de vistas · precache por rol · pruebas para los módulos sin red · rutas legacy con decisión escrita · cierre de la auditoría WCAG
+
+### Cierre de las TRES fases del plan (revisión final, mismo día)
+
+Al releer el plan completo contra el código entregado quedaron dos brechas
+de la Fase 1/3, cerradas en esta misma versión:
+
+- **ESLint por fin corre y bloquea en el CI** (tarea 1 de la Fase 1 pedía
+  «vitest Y eslint obligatorios»: desde v5.46 solo vitest podía correr —
+  eslint 9 estaba declarado pero sin configuración flat no arrancaba).
+  Nuevo `eslint.config.js` con reglas de ERROR solo para roturas reales
+  (variable indefinida, claves duplicadas, código inalcanzable) y avisos
+  para higiene. Pasos nuevos en `tests.yml` y en el job de tests del
+  `version-bump.yml`. Estado: 0 errores, 197 avisos de higiene. De paso
+  salió un botón muerto del dashboard (un `false ? … : ''` del header).
+- **Test para diagnostics** (tarea 13 de la Fase 3 decía «db.js, sales-stats
+  y diagnostics»: db.js quedó cubierto en db-offline-v548.test.js y
+  sales-stats ya tenía closure-stats/closures-report — faltaba el
+  diagnóstico de equipo). Nuevo tests/diagnostics-v548.test.js:
+  collectDiagnostics reúne el estado sin explotar y formatReport produce
+  texto copiable sin «undefined» ni «NaN».
+- Suite tras el cierre: **574 tests en verde (70 archivos) + ESLint 0
+  errores**. La versión de la app no cambia (el runtime es idéntico): no
+  hay re-estampado de caché para los equipos.
+
+> La Fase 3 completa (rendimiento y deuda técnica) con medición en la mano:
+> (1) el teléfono del vendedor YA NO descarga el código de administración al
+> arrancar — cada vista se trae su módulo al abrir; (2) el precache se
+> recortó y ahora se completa POR ROL al iniciar sesión, con prueba de modo
+> avión por vista en la suite; (3) db.js —que «vuela sin red»— por fin tiene
+> pruebas, y encontraron un bug real de cobro; (4) las rutas legacy de sync
+> tienen decisión escrita por ruta con fecha de caducidad
+> (docs/LEGACY-SYNC.md); (5) la auditoría WCAG cierra: protocolo de lector
+> de pantalla con acta de ejecución y los Web Vitals acumulados se leen POR
+> VERSIÓN en el panel. Suite: 67 archivos / 571 tests en verde (+39).
+
+### 1) Carga diferida de vistas (lazy-load)
+
+- **Dashboard del vendedor**: las 10 vistas de pestaña (ventas, inventario,
+  estado del equipo, historial, gestores, comisiones, transferencias,
+  catálogo, usuarios, ajustes) pasaron a IMPORT DINÁMICO — cada una trae su
+  módulo al abrir. El core estático bajó de ~60 a ~49 módulos: el arranque
+  ya no descarga users/settings/managers/etc.
+- **El interior del almacén (venta por PIN) sigue ESTÁTICO** a propósito:
+  es la pantalla que debe abrir al instante, con o sin conexión.
+- **admin.html**: sus paneles externos (ajustes, diálogo de producto,
+  venta mayorista, copia de seguridad, errores) también van por import
+  dinámico. Los paneles internos de admin.js quedan monolíticos — decisión
+  documentada: admin.html solo lo abren 1-2 dispositivos y el precache por
+  rol lo cubre; partir admin.js (5.800 líneas) se evaluará aparte.
+- Guard de generación en ambos renders: si el usuario cambia de sección
+  mientras llega el módulo, el render viejo no pisa el nuevo. Un fallo de
+  import avisa a la red de errores y ofrece reintentar.
+
+### 2) Precache por rol (una sola fuente de verdad)
+
+- Nuevo **js/precache-plan.js**: CORE (el grafo estático de app.js +
+  admin-app.js, se precachea al instalar) + listas POR ROL (admin, gestor,
+  vendedor, warehouse, empleado_pin) con cada vista y sus dependencias
+  transitivas. sw.js importa el plan; la app avisa al SW con las vistas del
+  rol al arrancar, al iniciar sesión y al montar el dashboard (cubre
+  sesiones PIN).
+- El precache de instalación pasó de ~100 archivos al casco + core; el rol
+  completa lo suyo al entrar. Todo lo no listado se guarda solo la primera
+  vez que se usa (el SW rellena la caché en cada fetch, como ya hacía).
+- **Modo avión verificado por la suite** (tests/sw-precache.test.js): cada
+  módulo alcanzable (imports estáticos Y dinámicos) está en core ∪ alguna
+  lista de rol, y cada rol tiene SUS vistas y dependencias en SU lista.
+
+### 3) Pruebas para los módulos que vuelan sin red (db.js) — y un bug real corregido
+
+- Nuevo tests/db-offline-v548.test.js: db.js con Supabase mockeado. Valida
+  de extremo a extremo el **modo manual de tasas** (cobra 460+10 aunque
+  exista una última del API), los valores de fábrica/en muestra nunca se
+  cobran, el fallback manual ya con margen, saveRateConfig guarda
+  force_manual y JAMÁS el token junto a la config, y los espejos offline.
+- **Bug encontrado y corregido** (getTodayRates, rama «última tasa del
+  API»): una base nueva podía quedar con los valores de MUESTRA (305/332)
+  guardados como si fueran la última tasa real y cobrar 315 MN por USD —
+  la rama de tasa.json filtraba esto desde v5.39, esta otra no. Ahora las
+  dos ramas filtran y el test lo vigila.
+
+### 4) Rutas legacy de sincronización: decisión escrita por ruta
+
+- Nuevo **docs/LEGACY-SYNC.md** — la tabla de decisiones que pedía el plan:
+  - Migración de la cola vieja (pre-v5.13): SE MANTIENE, caduca el 30/6/2027
+    (`LEGACY_IMPORT_UNTIL` — por si un equipo abre la app muy tarde).
+  - Subida por fases (bases sin la RPC register_sale): SE MANTIENE con
+    caducidad 30/6/2027 (`LEGACY_PHASES_UNTIL`); después la venta queda
+    «para revisar» con motivo claro y toca ejecutar instalar.sql.
+  - Mensaje del SW «reintentar una venta suelta»: ELIMINADO (la cola entera
+    se sube con flush-queue).
+  - Alias syncElToqueRates y el espejo localStorage: se mantienen sin plazo,
+    documentados. Con lista de qué hacer en julio de 2027.
+
+### 5) Cierre de la auditoría de accesibilidad
+
+- El protocolo de lector de pantalla (docs/protocolo-lector-pantalla.md,
+  VoiceOver/TalkBack/NVDA, casos C1–C4) tenía su parte manual abierta: ahora
+  tiene **§5 Registro de ejecución** — el acta para que el dueño la firme
+  con fecha, equipo y hallazgos. La auditoría registra el estado al cierre.
+- Los **Web Vitals acumulados desde v5.40 ya se leen POR VERSIÓN**: el
+  panel Admin → Errores suma la tarjeta «Rendimiento de campo» con el p75
+  de LCP/INP/CLS agrupado por build (getP75ByBuild) — la comparación
+  «antes/después» del lazy-load que pedía el plan, con datos reales de los
+  equipos, no de laboratorio. (El p75 global ya estaba en el inicio admin.)
+
+### Pruebas (571 en verde, +39)
+
+- `tests/precache-plan-v548.test.js` (11): lazy en dashboard y admin,
+  interior estático, guard, plan sin duplicados, aviso al SW.
+- `tests/sw-precache.test.js` (9, reescrito): grafo estático ⊆ core; grafo
+  dinámico ⊆ core ∪ roles; modo avión POR ROL.
+- `tests/db-offline-v548.test.js` (8): el modo manual y los espejos, con el
+  bug de los 315 MN corregido.
+- `tests/legacy-sync-v548.test.js` (8): caducidades, documento de decisiones.
+- `tests/wcag-vitals-v548.test.js` (6): acta del protocolo y p75 por versión.
+- sw.js no precachea ya las vistas una por una (lo hace el plan por rol).
+
+## v5.47.0 (2026-11-30) — Fase 2 del plan: errores que llegan al admin · backup semanal automático · salida para ventas bloqueadas · cola a IndexedDB · tasa manual USD/EUR que SÍ se usa
+
+> Las 4 tareas de la Fase 2 (fiabilidad y recuperación) más el pedido directo
+> del negocio: (1) los errores de JavaScript de cada equipo SUBEN a Supabase
+> y el admin los ve en un panel nuevo con frecuencia y versión; (2) GitHub
+> Actions genera un volcado completo cada domingo y avisa por Telegram en
+> éxito y en fallo, con script de restauración incluido; (3) las ventas
+> «para revisar» por fin tienen SALIDA desde el modal (reintentar una o
+> todas, sin perder la idempotencia); (4) la cola offline deja de depender
+> de localStorage (que el navegador puede vaciar) y vive en IndexedDB con
+> espejo; (5) Admin → Tasas permite fijar la tasa manual USD y EUR y activar
+> «usar ESTAS tasas aunque elToque responda». Suite: 65 archivos / 532 tests
+> en verde (35 tests nuevos).
+
+### 0) Tasa manual USD y EUR en Admin → Tasas (pedido del negocio)
+
+- La vista ya tenía los campos «USD/EUR manual» pero SOLO servían de último
+  recurso (si elToque nunca había respondido). Ahora hay un interruptor
+  **«Usar ESTAS tasas aunque elToque responda (modo manual)»**
+  (`rate_config.force_manual`, columna nueva en el SQL).
+- Activado: la app cobra con esas tasas (con el margen de siempre aplicado
+  por encima, igual que con la del API), y «Guardar» publica las filas al
+  instante para que los equipos no esperen su refresco. Desactivado:
+  comportamiento de siempre.
+- La tarjeta muestra una VISTA PREVIA viva («1 USD = X MN · 1 EUR = Y MN»)
+  recalculada al escribir. Los valores de fábrica (320/345) o vacíos se
+  guardan como NULL: nunca se cobra con un ejemplo.
+- Motor (todo en `js/rate-mode.js`, puro y probado): `getTodayRates`,
+  `ensureMnRate`, el refresco por suscripción y `syncRatesFromElToque`
+  respetan el modo manual; `tasa.json` deja de tapar la tasa fijada a mano.
+- SQL: `alter table public.rate_config add column if not exists force_manual
+  ...` + grant por columnas (v5.32 lee la tabla columna a columna). EJECUTAR
+  el `instalar.sql` actualizado en Supabase.
+
+### 1) Errores de JavaScript → Supabase (panel Admin → Errores)
+
+- Nuevo: `js/error-report.js` encola los fallos (runtime y promesas) y los
+  sube POR LOTES a la tabla nueva `public.error_log` — solo al tener
+  conexión, con reintento, y SIN molestar jamás al flujo de venta. Viajan
+  versión, hash del build, archivo:línea y un User-Agent corto; los datos
+  de venta NO viajan por aquí.
+- RLS: insertar puede cualquiera (los errores pasan antes de iniciar
+  sesión); leer y borrar SOLO el admin.
+- Panel nuevo **Configuración → Errores**: agrupa por mensaje+versión,
+  cuenta cuántas veces y en cuántos equipos salió, filtra por versión y
+  borra lo viejo (>30 días). Antes: «la app se queda rara» por teléfono;
+  ahora el panel dice qué falla y desde cuándo.
+- Lo PENDIENTE DE SUBIR nunca se pierde: si el equipo está sin conexión, los
+  errores esperan en el equipo (tope 100) y salen al volver.
+
+### 2) Backup semanal automático (Actions → Supabase Storage)
+
+- Nuevo workflow `backup-semanal.yml`: domingos 08:00 UTC (y a demanda).
+  Con los MISMOS secretos que la tasa (`SUPABASE_URL` +
+  `SUPABASE_SERVICE_ROLE_KEY`) exporta TODAS las tablas, quita los PIN en
+  claro y el token de elToque (los pares salt/hash SÍ viajan, para que los
+  logins por PIN sobrevivan a una restauración) y sube el JSON con fecha al
+  bucket privado «backups» de Supabase + artefacto de Actions (90 días).
+- **Aviso de Telegram en ÉXITO y en FALLO**: el admin sabe que la copia
+  salió — la «salud de las copias» del plan.
+- Restauración ensayable: `node scripts/restaurar-backup.mjs <archivo.json>`
+  (upsert idempotente en orden de dependencias; instrucciones de ensayo en
+  entorno limpio dentro del propio script).
+
+### 3) Salida para las ventas «para revisar» (desde el modal)
+
+- Antes una venta bloqueada quedaba congelada PARA SIEMPRE: no se subía, no
+  aparecía en las listas y su única salida era descartarla.
+- Ahora el modal «Ventas en espera» ofrece **Reintentar** por venta y
+  **«Reintentar las N bloqueadas»**: limpia el bloqueo y sube enseguida.
+  El clientRef NO cambia, así la RPC idempotente evita duplicados aunque la
+  venta hubiera llegado a medias al servidor. Copiar detalle y Descartar
+  siguen ahí (Descartar ahora es la SEGUNDA opción, no la única).
+
+### 4) Cola offline en IndexedDB (menos dependencia del navegador)
+
+- La cola vive en **memoria + IndexedDB**; localStorage queda de ESPEJO
+  (para el modo avión inmediato y las otras pestañas). Por qué: localStorage
+  lo puede vaciar el navegador (Safari con poca memoria) y se llena con
+  5 MB — IndexedDB no y aguanta mucho más.
+- Si localStorage se queda sin espacio, con IndexedDB disponible la venta
+  NO se pierde (antes saltaba QuotaExceeded y la venta no se guardaba).
+- Arranque: `initQueueStorage()` (app y admin) hidrata desde IndexedDB y
+  MEZCLA sin duplicar con lo que quedó en localStorage — la clave vieja
+  NUNCA se borra (mitigación del plan). Sin IndexedDB (navegadores viejos)
+  todo funciona exactamente igual que siempre.
+
+### Pruebas (532 en verde, +35)
+
+- `tests/manual-rate-v547.test.js`: helpers del modo manual, fábrica≠real,
+  margen aplicado, y el cableado (SQL, db.js, interruptor en la UI).
+- `tests/offline-sync-v547.test.js`: reintento individual y masivo de
+  bloqueadas, clientRef intacto, descarte sigue funcionando.
+- `tests/offline-queue-idb-v547.test.js`: hidratación desde IndexedDB,
+  mezcla sin duplicar, venta salvada con localStorage lleno, contrato viejo
+  preservado sin IndexedDB.
+- `tests/error-report-v547.test.js`: cola de subida, lotes de 20, fallo
+  conservado para reintentar, RLS de error_log, panel en el menú.
+- `tests/backup-semanal-v547.test.js`: secretos fuera del volcado, orden de
+  restauración, workflow con cron/artefacto/Telegram, script idempotente.
+- `sw.js` precachea los 2 módulos nuevos (el test de precache lo vigila).
+
+## v5.46.0 (2026-11-30) — Fase 1 del plan de mejoras: tests obligatorios en el CI · tasa vigilada también cuando falla · tasas solo admin · adiós al PIN 2025 · backup con el esquema completo
+
+> Las 5 tareas de la Fase 1 del plan (el que cierra los 4 riesgos graves del
+> análisis): (1) los 477 tests corren en CADA push y el bump de versión queda
+> bloqueado si algo falla; (2) si el workflow de la tasa falla, avisa por
+> Telegram aunque la tasa no cambie; (3) la tabla `rates` solo la escribe un
+> admin; (4) el PIN de fábrica 2025 desaparece de la base y de la UI; (5) la
+> copia de seguridad pasa de 8 a 18 hojas y una base nueva se reconstruye
+> entera. Suite: 60 archivos / 497 tests en verde, con 2 archivos nuevos que
+> vigilan que nada de esto se deshaga.
+
+### 1) Puerta de calidad en el CI (antes un push roto se desplegaba igual)
+
+- Nuevo `.github/workflows/tests.yml`: `npm ci` + `npx vitest run` en cada
+  push (cualquier rama) y en cada PR.
+- `version-bump.yml` ahora tiene un job `tests` DELANTE del `stamp`: si un
+  test falla, el bump no corre y la versión no se publica. El log muestra qué
+  falló.
+- Bypass documentado para urgencias: Actions → «Versión y hash de build» →
+  Run workflow (manual) salta los tests a propósito (`workflow_dispatch`).
+
+### 2) El workflow de la tasa avisa cuando falla (antes fallaba en silencio)
+
+- `tasa-eltoque.yml` gana un paso `if: failure()` que manda un mensaje a
+  Telegram con el enlace al log. Antes el script solo avisaba cuando la tasa
+  CAMBIABA: si elToque se caía un sábado, nadie se enteraba hasta ver el chip
+  ámbar en la app.
+- Si los secretos de Telegram no están configurados, el paso lo registra y
+  continúa sin fallar.
+
+### 3) La tabla `rates` solo la escribe un admin (en Supabase)
+
+- `supabase/instalar.sql`: las policies `rates_write_authed` /
+  `rates_update_authed` (que dejaban escribir a CUALQUIER usuario activo,
+  margen del pago mixto incluido) pasan a `rates_write_admin` /
+  `rates_update_admin` con `public.is_admin()`.
+- El flujo real no cambia: la sincronización automática escribe con
+  service_role (salta RLS) y la tasa manual se fija desde Admin → Tasas. El
+  botón «Actualizar tasas del día» del vendedor siempre fue de solo lectura
+  (usa el alias legacy sin escritura) — verificado antes de tocar la policy.
+- Para bases YA EXISTENTES: sección nueva al final del SQL (idempotente, se
+  puede volver a ejecutar) que re-crea las policies. Recordatorio: ejecutar
+  el SQL actualizado en Supabase.
+
+### 4) El PIN 2025 deja de existir como valor de fábrica
+
+- SQL: `settings.pin_code` nace SIN default y nullable. En bases nuevas la
+  fila global no trae PIN trivial; en las existentes la migración hace
+  `drop not null` (los PIN ya guardados NO se tocan, para no dejar a nadie
+  fuera). Incluye UPDATE opcional comentado para rotar el global si una base
+  sigue con 2025.
+- `js/db.js`: `getSettingsAdmin` ya NO simula '2025' cuando el global está
+  vacío — el panel muestra el campo vacío y el admin elige uno de verdad.
+  (La variante anónima conserva el fallback offline para no romper el modo
+  sin conexión.)
+- UI: Ajustes ya no anuncia «PIN por defecto: 2025»; el diálogo de almacén
+  ya no usa placeholder 2025 y explica que vacío = usa el PIN global; los dos
+  diálogos (cambiar PIN y alta/edición de almacén, incluido el del vendedor 2)
+  RECHAZAN el PIN 2025 con un aviso claro.
+
+### 5) Copia de seguridad con el esquema completo (8 → 18 hojas)
+
+- Nuevo `listBackupExtras()` en `js/db.js`: usuarios, ajustes (SIN pin_code /
+  pin_salt / pin_hash), tasas, config de tasas (SIN api_token), tarjetas
+  (con last4, nunca el número completo), movimientos de tarjeta, traspasos,
+  solicitudes de traspaso, pagos de gestores y pagos de vendedores. Cada
+  tabla falla SOLO: si una no está disponible, su hoja sale con cabecera y
+  el resto del backup se genera igual.
+- `js/backup.js`: 10 hojas nuevas (Usuarios, Ajustes, Tasas, Config tasas,
+  Tarjetas, Movimientos de tarjeta, Traspasos, Solicitudes traspaso, Pagos
+  gestores, Pagos vendedores) y el Resumen cuenta el esquema nuevo.
+- `js/views/backup-admin.js`: descarga las 18 hojas y el texto del panel lo
+  explica. Con esto la restauración en entorno limpio reconstruye usuarios,
+  roles, márgenes, traspasos y comisiones — no solo ventas y stock.
+
+### Pruebas (497 en verde)
+
+- Nuevo `tests/backup-full-v546.test.js`: las 18 hojas, el mapeo de cada una,
+  ausencia de PIN/token en la copia y compatibilidad hacia atrás (sin datos
+  nuevos, hojas con cabecera sola).
+- Nuevo `tests/hardening-v546.test.js`: vigila que nadie reintroduzca el
+  default '2025', la escritura de tasas sin admin, la puerta de tests del CI
+  o el aviso de fallo de la tasa. Lee el SQL y los workflows como texto.
+- `tests/backup-v534.test.js` actualizado a la lista de hojas nueva.
+
 ## v5.45.0 (2026-11-30) — Soporte: versión y hash en el pie · CI que estampa el build · tasa viva en el cobro · aviso de versión nueva
 
 > Cinco pedidos del usuario en una versión: (1) pie con versión,

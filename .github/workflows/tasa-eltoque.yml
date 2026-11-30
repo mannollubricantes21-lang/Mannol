@@ -50,3 +50,21 @@ jobs:
           else
             echo "Sin cambios en tasa.json"
           fi
+
+      # v5.46.0 — Antes nadie se enteraba si la lectura de la tasa fallaba (el
+      # aviso de Telegram del script solo salía cuando la tasa CAMBIABA). Si
+      # cualquier paso de arriba falla, avisa aunque la tasa no cambie.
+      - name: Avisar por Telegram si algo falla
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Sin TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID configurados: no hay a quién avisar."
+            exit 0
+          fi
+          MSG="⚠️ MANNOL: falló la actualización de la tasa elTOQUE ($(date -u +'%Y-%m-%d %H:%M') UTC). La app se queda con la última tasa publicada. Log: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          curl -s --max-time 15 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MSG}" >/dev/null || echo "No se pudo enviar el aviso de Telegram (se registra y continúa)."

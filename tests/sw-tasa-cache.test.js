@@ -8,6 +8,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { CORE_ASSETS } from "../js/precache-plan.js";
 
 const ROOT = resolve(__dirname, "..");
 const sw = readFileSync(resolve(ROOT, "sw.js"), "utf8");
@@ -38,8 +39,10 @@ describe("service worker — respaldo de tasa.json", () => {
     expect(activar).toContain("k !== CACHE_VERSION && k !== DATA_CACHE");
   });
 
-  it("el bloque de STATIC_ASSETS incluye js/error-report.js", () => {
-    // v5.39.2: el módulo nuevo entra en el precache (lo exige sw-precache)
-    expect(sw).toContain('"./js/error-report.js"');
+  it("js/error-report.js sigue precacheado en la instalación (ahora via CORE_ASSETS)", () => {
+    // v5.39.2: el módulo entró al precache; desde v5.48.0 el precache de
+    // instalación es casco + core (js/precache-plan.js) — el plan lo incluye.
+    expect(CORE_ASSETS).toContain("js/error-report.js");
+    expect(sw).toMatch(/CORE_ASSETS\.map\(\(p\) => `\.\//);
   });
 });

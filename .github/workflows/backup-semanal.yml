@@ -1,0 +1,83 @@
+name: Backup semanal
+
+# v5.47.0 — Fase 2 del plan: «hay un volcado semanal con fecha y una
+# restauración ensayada». Corre SOLO con los secretos que ya existen
+# (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY, los mismos del workflow de la
+# tasa): exporta TODAS las tablas, quita los PIN en claro y el token de
+# elToque, sube el JSON al bucket privado «backups» de Supabase y lo deja
+# como artefacto de Actions (90 días).
+#
+# Restaurar (ensayado una vez en entorno limpio antes de confiar):
+#   node scripts/restaurar-backup.mjs <archivo.json>
+#
+# Aviso por Telegram en éxito y en fallo (los mismos secretos del workflow
+# de la tasa): así el admin SABE que la copia salió — «la salud de sus copias».
+
+on:
+  schedule:
+    - cron: '0 8 * * 0' # domingos 08:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-semanal
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '20'
+
+      - name: Generar el volcado completo
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/backup-semanal.mjs
+
+      - name: Guardar el archivo como artefacto (90 días)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mannol-backup
+          path: backups/*.json
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Avisar por Telegram (éxito)
+        if: success()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Sin secretos de Telegram: no hay a quién avisar."
+            exit 0
+          fi
+          FILE=$(ls backups/*.json | head -1)
+          KB=$(du -k "$FILE" | cut -f1)
+          MSG="✅ MANNOL: backup semanal generado ($(basename "$FILE"), ${KB} KB). Está en el bucket «backups» de Supabase y como artefacto de esta ejecución: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          curl -s --max-time 15 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MSG}" >/dev/null || echo "No se pudo enviar el aviso (se registra y continúa)."
+
+      - name: Avisar por Telegram (fallo)
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Sin secretos de Telegram: no hay a quién avisar."
+            exit 0
+          fi
+          MSG="⚠️ MANNOL: FALLÓ el backup semanal ($(date -u +'%Y-%m-%d %H:%M') UTC). No hay copia nueva de esta semana. Log: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          curl -s --max-time 15 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MSG}" >/dev/null || echo "No se pudo enviar el aviso (se registra y continúa)."

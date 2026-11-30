@@ -21,13 +21,14 @@
 // =====================================================
 
 import { APP_VERSION, APP_BUILD } from "./js/version.js";
+import { CORE_ASSETS } from "./js/precache-plan.js"; // v5.48.0: precache por rol (Fase 3)
 
 // SW_STAMP lo actualiza scripts/bump-version.mjs: hace que sw.js cambie de bytes en cada
 // versión y todos los navegadores detecten el service worker nuevo.
 // v5.45.0: SW_HASH lo estampa el workflow de GitHub Actions en cada push
 // (commit corto de git). Así sw.js cambia de bytes en CADA push aunque la
 // versión no suba — los navegadores detectan el SW nuevo sin editar nada a mano.
-const SW_STAMP = "5.45.1";
+const SW_STAMP = "5.49.0";
 const SW_HASH = "dev";
 const CACHE_VERSION = `mannol-pos-${APP_VERSION}(${APP_BUILD})-${SW_HASH}`;
 const DATA_CACHE = "mannol-pos-data-v1"; // respuestas de Supabase (se conserva entre versiones)
@@ -35,82 +36,22 @@ const NAV_TIMEOUT_MS = 4000;
 const API_TIMEOUT_MS = 6000;
 const DATA_CACHE_MAX = 300;
 
-const STATIC_ASSETS = [
+// v5.48.0 (Fase 3): el precache de INSTALACIÓN se recortó al casco + core
+// (el grafo estático de app.js/admin-app.js — una sola fuente de verdad en
+// js/precache-plan.js). Las vistas llegan por import dinámico y se cubren
+// de dos formas: precacheadas por ROL al iniciar sesión (mensaje
+// «precache-role») y, cualquier módulo no listado, se guarda solo la
+// primera vez que se usa (el handler de fetch rellena la caché).
+// Resultado: el teléfono del vendedor ya no descarga el código de
+// administración al arrancar, y la instalación pesa la mitad.
+const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./admin.html",
   "./css/styles.css",
   "./css/mobile-ux.css",
-  "./js/app.js",
-  "./js/admin-app.js",
-  "./js/supabase.js",
-  "./js/supabase-js.min.js",   // v5.13.0: librería local (abre sin conexión)
-  "./js/supabase-config.js",   // v5.13.0: la config real (404 tolerado si no existe)
-  "./js/supabase-config.example.js",
-  "./js/store.js",
-  "./js/auth.js",
-  "./js/db.js",
-  "./js/error-report.js", // v5.39.2: red global de errores
-  "./js/telemetry.js", // v5.40: p75 LCP/INP/CLS (Etapa C)
-  "./js/pwa-install.js", // v5.40: instalar la app
-  "./js/version.js",
-  "./js/currency.js",
-  "./js/ui.js",
-  "./js/types.js",
-  "./js/demo-data.js",
-  "./js/offline-sync.js",
-  "./js/offline-queue.js",     // v5.13.0: cola de ventas sin conexión
-  "./js/data-freshness.js",    // v5.17: «stock de hace X min» en el banner
-  "./js/image-upload.js",
-  "./js/github-storage.js",
-  "./js/github-config.example.js",
-  "./js/csv-export.js",
-  "./js/charts.js",
-  "./js/push-notify.js",
-  "./js/global-search.js",
-  "./js/update-banner.js",
-  "./js/build-info.js", // v5.45.0: «actualizada hace X min» en el pie
-  "./js/rate-age.js", // v5.45.0: edad de la tasa + aviso al admin
-  "./js/diagnostics.js", // v5.45.0: «Diagnóstico de equipo» para soporte
-  "./js/pin-rate-limit.js",
-  "./js/barcode-scanner.js", // v5.10.0 (js/zxing.min.js se guarda al usarse por primera vez)
-  "./js/sales-stats.js",     // v5.10.0: faltaban (cierre, más vendidos, PIN sin conexión)
-  "./js/seller-earnings.js", // v5.14.0: lo que lleva ganado el vendedor
-  "./js/pin-utils.js",
-  "./js/payment-utils.js", // v5.16.0: conversión y validación de pagos
-  "./js/ticket.js",        // v5.21.0: ticket compartible y «Vender de nuevo»
-  "./js/appearance.js",    // v5.25.0: apariencia por almacén
-  "./js/vendor-rule.js",   // v5.26.0: comisión del vendedor por venta
-  "./js/wholesale-config.js", // v5.30.0: venta mayorista
   "./fonts/barlow-condensed-latin-700-normal.woff2", // v5.27.0: cifras (sin red)
   "./fonts/barlow-condensed-latin-800-normal.woff2",
-  "./js/views/appearance-dialog.js",
-  "./js/viscosity.js",
-  "./js/catalog-facets.js", // v5.12.0: tipos y marcas del catálogo
-  "./js/product-form.js",   // v5.15.0: formulario de producto (lógica)
-  "./js/components/sync-banner.js",
-  "./js/components/update-notice.js", // v5.45.0: aviso de versión nueva en todos los equipos
-  "./js/views/home.js",
-  "./js/views/pin-login.js",
-  "./js/views/user-login.js",
-  "./js/views/dashboard.js",
-  "./js/views/sales.js",
-  "./js/views/sales-history.js",
-  "./js/views/team-status.js", // v5.18.0: «Estado del equipo»
-  "./js/views/stock.js",
-  "./js/views/commissions.js",
-  "./js/views/transfers.js",
-  "./js/views/catalog.js",
-  "./js/views/users.js",
-  "./js/views/settings.js",
-  "./js/views/managers.js",
-  "./js/views/admin.js",
-  "./js/views/product-dialog.js", // v5.15.0: formulario de producto del admin
-  "./js/views/wholesale-admin.js", // v5.30.0: Admin → Venta mayorista
-  "./js/views/backup-admin.js", // v5.34.0: copia de seguridad
-  "./js/backup.js",
-  "./js/xlsx-lite.js",
-  "./js/views/warehouse-interior.js",
   "./manifest.webmanifest",
   "./offline.html",
   "./icons/icon-192.png",
@@ -124,6 +65,8 @@ const STATIC_ASSETS = [
   "./icons/logo-192.png",
 ];
 
+const INSTALL_ASSETS = [...SHELL_ASSETS, ...CORE_ASSETS.map((p) => `./${p}`)];
+
 // ===== Lifecycle =====
 self.addEventListener("install", (event) => {
   // Use allSettled to tolerate 404s (e.g. supabase-config.js doesn't exist by default)
@@ -131,7 +74,7 @@ self.addEventListener("install", (event) => {
     caches.open(CACHE_VERSION).then((cache) =>
       // v5.44: cache:"reload" salta la caché HTTP (GitHub Pages sirve con max-age=600):
       // sin esto el SW nuevo podía guardar archivos VIEJOS bajo la versión nueva.
-      Promise.allSettled(STATIC_ASSETS.map((url) => cache.add(new Request(url, { cache: "reload" }))))
+      Promise.allSettled(INSTALL_ASSETS.map((url) => cache.add(new Request(url, { cache: "reload" }))))
     )
   );
   // v5.17: SIN skipWaiting automático. Antes el SW nuevo tomaba el control
@@ -366,6 +309,24 @@ self.addEventListener("message", (event) => {
   // Activar el SW nuevo inmediatamente (banner de actualización)
   if (msgType === "SKIP_WAITING") {
     self.skipWaiting();
+  }
+  // v5.48.0 (Fase 3): precache POR ROL — la app avisa al iniciar sesión con
+  // la lista de js/precache-plan.js. Garantiza modo avión en cada vista del
+  // rol aunque nunca la haya abierto. Idempotente: se puede reenviar.
+  if (msgType === "precache-role") {
+    const urls = Array.isArray(data?.urls)
+      ? data.urls.filter((u) => typeof u === "string" && u.startsWith("./"))
+      : [];
+    if (urls.length > 0) {
+      event.waitUntil(
+        (async () => {
+          const cache = await caches.open(CACHE_VERSION);
+          const results = await Promise.allSettled(urls.map((u) => cache.add(new Request(u, { cache: "reload" }))));
+          const ok = results.filter((r) => r.status === "fulfilled").length;
+          console.info(`[SW] precache del rol ${data?.role || "?"}: ${ok}/${urls.length} guardados`);
+        })()
+      );
+    }
   }
 });
 

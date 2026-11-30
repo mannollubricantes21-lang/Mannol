@@ -16,7 +16,8 @@ describe("copia de seguridad (v5.34)", () => {
   };
   it("una hoja por cosa, con sus filas", () => {
     const sh = buildBackupSheets(data);
-    expect(sh.map((s) => s.name)).toEqual(["Resumen", "Ventas", "Detalle de ventas", "Productos", "Stock", "Almacenes", "Gestores", "Cierres de caja"]);
+    // v5.46.0: el esquema completo añade 10 hojas más (ver backup-full-v546)
+    expect(sh.slice(0, 8).map((s) => s.name)).toEqual(["Resumen", "Ventas", "Detalle de ventas", "Productos", "Stock", "Almacenes", "Gestores", "Cierres de caja"]);
     const ventas = sh.find((s) => s.name === "Ventas").rows;
     expect(ventas[1][0]).toBe("VIB-1");
     expect(ventas[1][2]).toBe("Víbora");

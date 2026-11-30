@@ -247,3 +247,14 @@ dueño del negocio: `docs/protocolo-lector-pantalla.md` (VoiceOver/TalkBack/
 NVDA, 6 comprobaciones con anuncios esperados y tabla de registro). P2-8
 queda ABIERTO SOLO en su parte manual hasta ejecutar ese protocolo; todo lo
 demás del documento está aplicado y verificado.
+
+---
+## Estado al cierre de la Fase 3 (v5.48.0, 30/11/2026)
+
+- Todo lo automatizable está cerrado (axe: 0 violaciones) y vigiado por la suite.
+- La única parte abierta era el protocolo manual de lector de pantalla
+  (P2-8). El acta para ejecutarlo quedó en
+  `docs/protocolo-lector-pantalla.md § 5` (Registro de ejecución).
+- Los datos de Web Vitals acumulados desde v5.40 ya tienen lectura por
+  versión en el panel Admin → Errores («Rendimiento de campo»): ahí se
+  compara el p75 de LCP/INP/CLS antes y después de la carga diferida.

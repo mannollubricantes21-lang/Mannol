@@ -46,7 +46,7 @@ export function mountSettingsView(container, navigate, { embedded = false, isSta
           <div class="card-content" style="display:flex;flex-direction:column;gap:0.75rem">
             <div><label class="label">PIN (4-6 dígitos)</label>
               <input class="input" id="s-pinCode" value="${form.pinCode}" maxlength="6" inputmode="numeric" />
-              <p class="text-xs text-muted mt-1">PIN por defecto: 2025. Cambia este valor para personalizar el acceso.</p>
+              <p class="text-xs text-muted mt-1">Define un PIN propio de 4-6 dígitos. Evita los obvios (2025, 1234): con el PIN de fábrica cualquier persona entra a los almacenes que no tienen PIN propio.</p>
             </div>
           </div>
         </div>

@@ -261,7 +261,37 @@ async function saleAlreadySynced(clientRef) {
 }
 
 // ===== Método anterior (BD sin migration-v5.13) =====
+// v5.48.0 (Fase 3) — DECISIÓN ESCRITA (docs/LEGACY-SYNC.md): el método por
+// fases SE MANTIENE con fecha de caducidad. Hasta el 30/6/2027 una base sin
+// la RPC register_sale sigue vendiendo por fases (con aviso en consola);
+// DESPUÉS ya no: la venta queda «para revisar» con motivo claro y el admin
+// debe ejecutar supabase/instalar.sql (el RPC existe desde agosto de 2025).
+export const LEGACY_PHASES_UNTIL = "2027-06-30T23:59:59Z";
+let _legacyPhasesWarned = false;
+function warnLegacyPhasesOnce() {
+  if (_legacyPhasesWarned) return;
+  _legacyPhasesWarned = true;
+  try {
+    if (Date.now() > Date.parse(LEGACY_PHASES_UNTIL)) {
+      console.error("[Sync] El método por fases (sin RPC register_sale) CADUCÓ el 30/6/2027. Ejecuta supabase/instalar.sql en la base: la venta no se sube por esta vía.");
+    } else {
+      console.warn("[Sync] Base sin RPC register_sale: subiendo por fases (método legacy — caduca el 30/6/2027, ver docs/LEGACY-SYNC.md).");
+    }
+  } catch {}
+}
+
 async function uploadLegacy(sale) {
+  try {
+    if (Date.now() > Date.parse(LEGACY_PHASES_UNTIL)) {
+      const e = new Error("La base no tiene la RPC register_sale y el método por fases caducó el 30/6/2027: ejecuta supabase/instalar.sql.");
+      e.code = "RPC_MISSING";
+      e.expired = true;
+      throw e;
+    }
+  } catch (err) {
+    if (err?.expired) throw err;
+  }
+  warnLegacyPhasesOnce();
   let s = sale;
   // Fase 1: guardar la venta (una sola vez)
   if (!s._savedAt) {
@@ -656,6 +686,59 @@ export function discardBlockedSale(id) {
   removeFromQueue(id);
   notifySyncStatus();
   return true;
+}
+
+// ===== v5.47.0 — SALIDA para las ventas «para revisar» (Fase 2 del plan) =====
+// Antes una venta bloqueada quedaba congelada PARA SIEMPRE: no se subía, no
+// aparecía en las listas y nadie podía hacer nada con ella. Ahora el modal
+// «Ventas en espera» (Estado del equipo) ofrece: Reintentar, Reintentar todas,
+// Copiar detalle y Descartar (que ya existía).
+
+const UNBLOCK_PATCH = {
+  _blocked: null,
+  _blockedAt: null,
+  _syncAttempts: 0,
+  _lastError: null,
+  _lastAttemptAt: Date.now(),
+};
+
+/**
+ * Reintenta una venta bloqueada: limpia el bloqueo y la deja lista para subir.
+ * El clientRef NO cambia, así la RPC idempotente evita duplicados si la venta
+ * ya había llegado a medias al servidor. Dispara una sync enseguida.
+ * @returns {boolean} false si la venta no existe o no estaba bloqueada
+ */
+export function retryBlockedSale(id) {
+  const sale = readQueue().find((s) => s.id === id);
+  if (!sale || !sale._blocked) return false;
+  updateQueuedSale(id, { ...UNBLOCK_PATCH });
+  notifySyncStatus();
+  console.info(`[Sync] Venta ${sale.code} sacada de «para revisar» — se sube enseguida`);
+  setTimeout(() => { syncOfflineQueue({ silent: true, immediate: true }); }, 200);
+  return true;
+}
+
+/**
+ * Reintenta TODAS las ventas bloqueadas de la cola.
+ * @returns {number} cuántas ventas quedaron listas para subir
+ */
+export function retryAllBlocked() {
+  const blocked = readQueue().filter((s) => s._blocked);
+  let n = 0;
+  for (const s of blocked) {
+    if (updateQueuedSale(s.id, { ...UNBLOCK_PATCH })) n++;
+  }
+  if (n > 0) {
+    notifySyncStatus();
+    console.info(`[Sync] ${n} venta(s) sacadas de «para revisar»`);
+    setTimeout(() => { syncOfflineQueue({ silent: true, immediate: true }); }, 200);
+  }
+  return n;
+}
+
+/** Motivo de bloqueo en texto claro (para el modal). */
+export function blockedReasonText(reason) {
+  return BLOCK_REASONS[reason] || reason || "Sin motivo registrado";
 }
 
 /**

@@ -1,0 +1,46 @@
+name: Tests
+
+# v5.46.0 — Puerta de calidad: los 477+ tests de Vitest corren en CADA push
+# (cualquier rama) y en cada PR. El workflow «Versión y hash de build» tiene
+# su propio job de tests delante del bump, así que un push con un test roto
+# NO se despliega. Bypass documentado: Actions → «Versión y hash de build»
+# → Run workflow (manual) salta los tests a propósito.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vitest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Ejecutar la suite (vitest)
+        run: npx vitest run
+
+      # v5.48.0 (cierre del plan): la puerta incluye ESLint — la tarea 1 de la
+      # Fase 1 pedía «vitest y eslint obligatorios». Errores bloquean el push.
+      - name: ESLint
+        run: npm run lint
+
+      - name: Resumen
+        if: always()
+        run: echo "Suite completa ejecutada. Si este paso falló, el push NO debe desplegarse."

@@ -16,21 +16,33 @@ import { computeSellerEarnings, renderSellerEarningsCard, monthRange } from "../
 import { logout } from "../auth.js";
 import { formatMoney, formatDate, formatDateShort, skeletonCard, skeletonStatCard } from "../currency.js";
 import { toast, icon, esc, brandMark } from "../ui.js";
+import { recordError } from "../error-report.js"; // v5.48.0: fallo de import → al panel de errores
+import { notifyRolePrecache } from "../precache-plan.js"; // v5.48.0: precache por rol (cubre sesiones PIN)
 import { barChart, donutChart, legend, COLORS } from "../charts.js";
-import { mountSalesView } from "./sales.js";
-import { mountStockView } from "./stock.js";
-import { mountCommissionsView } from "./commissions.js";
-import { mountTransfersView } from "./transfers.js";
-import { mountCatalogView } from "./catalog.js";
-import { mountUsersView } from "./users.js";
-import { mountSettingsView } from "./settings.js";
-import { mountSalesHistoryView } from "./sales-history.js";
-import { mountTeamStatusView } from "./team-status.js"; // v5.18.0: «¿ya se subió mi venta?»
-import { mountManagersView } from "./managers.js";
-import { mountWarehouseInterior, exitWarehouse } from "./warehouse-interior.js";
+// v5.48.0 (Fase 3): CARGA DIFERIDA de vistas — cada pestaña trae su módulo
+// solo cuando se abre (import dinámico). El interior del almacén (venta por
+// PIN) queda ESTÁTICO a propósito: es la pantalla que hay que abrir al
+// instante, con o sin conexión. El service worker precachea por rol (ver
+// js/precache-plan.js) para que el modo avión funcione desde el primer día,
+// y cualquier módulo nuevo se guarda en caché la primera vez que se usa.
+const LAZY_VIEWS = {
+  "sales": () => import("./sales.js").then((m) => m.mountSalesView),
+  "team-status": () => import("./team-status.js").then((m) => m.mountTeamStatusView),
+  "history": () => import("./sales-history.js").then((m) => m.mountSalesHistoryView),
+  "stock": () => import("./stock.js").then((m) => m.mountStockView),
+  "managers": () => import("./managers.js").then((m) => m.mountManagersView),
+  "commissions": () => import("./commissions.js").then((m) => m.mountCommissionsView),
+  "transfers": () => import("./transfers.js").then((m) => m.mountTransfersView),
+  "catalog": () => import("./catalog.js").then((m) => m.mountCatalogView),
+  "users": () => import("./users.js").then((m) => m.mountUsersView),
+  "settings": () => import("./settings.js").then((m) => m.mountSettingsView),
+};
 import { warehouseColor } from "../ui.js";
 import { createSyncBanner } from "../components/sync-banner.js";
 import { getHomeRates } from "./home.js"; // v5.43.0: tasas en la cabecera del almacén
+// v5.48.0: ESTÁTICO a propósito — la venta por PIN debe abrir al instante,
+// incluso la primera vez sin conexión (la carga diferida NO aplica acá).
+import { mountWarehouseInterior, exitWarehouse } from "./warehouse-interior.js";
 
 
 // v5.11.0: en el teléfono las gráficas van más bajas (menos desplazamiento)
@@ -106,6 +118,9 @@ function headerSubtitle(user, warehouse) {
 
 export function mountDashboardView(container, navigate) {
   const store = getStore();
+  // v5.48.0: al entrar (incluidas sesiones PIN que no pasan por subscribeAuth)
+  // pide al SW las vistas del rol — modo avión garantizado.
+  notifyRolePrecache(store.getState().currentUser?.role);
   let activeView = "dashboard";
   let cleanup = null;
   let drawerOpen = false;
@@ -174,7 +189,6 @@ export function mountDashboardView(container, navigate) {
               </div>
             </div>
             <div class="flex items-center gap-1">
-              ${false ? `<a href="./admin.html" class="admin-quick-btn" aria-label="Panel admin" title="Panel admin">${icon("shield", 14)} Admin</a>` : ''}
               <button class="btn btn-ghost btn-icon" id="search-trigger-btn" aria-label="Búsqueda global (Ctrl+K)" title="Buscar (Ctrl+K)">${icon("search", 18)}</button>
               <button class="btn btn-ghost btn-icon" id="refresh-btn" aria-label="Refrescar datos" title="Refrescar">${icon("refresh", 18)}</button>
               <button class="btn btn-ghost btn-icon" id="theme-btn" aria-label="Cambiar tema claro/oscuro" title="Tema">${state.theme === 'dark' ? icon("sun", 18) : icon("moon", 18)}</button>
@@ -457,7 +471,12 @@ export function mountDashboardView(container, navigate) {
     });
   }
 
-  function renderActiveView() {
+  // v5.48.0: guard de generación — si el usuario cambia de sección mientras
+  // llega el módulo (import dinámico), el render viejo NO pisa el nuevo.
+  let viewGeneration = 0;
+
+  async function renderActiveView() {
+    const myGen = ++viewGeneration;
     if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
     const content = container.querySelector("#dashboard-content");
     if (!content) return;
@@ -476,29 +495,31 @@ export function mountDashboardView(container, navigate) {
       }
       const viewToRender = (isWiView && isPinEmployee) ? "warehouse-interior" : activeView;
 
+      // v5.48.0: el módulo de la vista llega por import dinámico (precachado
+      // por rol; la primera vez con conexión se guarda solo en la caché)
+      const lazyMount = LAZY_VIEWS[viewToRender];
+      if (lazyMount) {
+        const mount = await lazyMount();
+        if (myGen !== viewGeneration) return; // ya hay otra vista montándose
+        cleanup = mount(content, navigate);
+        return;
+      }
+
       switch (viewToRender) {
         case "dashboard": cleanup = mountOverview(content, navigate); break;
         case "warehouse-interior": cleanup = mountWarehouseInterior(content, navigate); break;
-        case "sales": cleanup = mountSalesView(content, navigate); break;
-        case "team-status": cleanup = mountTeamStatusView(content, navigate); break;
-        case "history": cleanup = mountSalesHistoryView(content, navigate); break;
-        case "stock": cleanup = mountStockView(content, navigate); break;
-        case "managers": cleanup = mountManagersView(content, navigate); break;
-        case "commissions": cleanup = mountCommissionsView(content, navigate); break;
-        case "transfers": cleanup = mountTransfersView(content, navigate); break;
-        case "catalog": cleanup = mountCatalogView(content, navigate); break;
-        case "users": cleanup = mountUsersView(content, navigate); break;
         case "admin":
           // Admin se abre en su propio HTML (admin.html) para no cargar
           // todo el código de admin en la app de vendedores.
           window.location.href = "./admin.html";
           break;
-        case "settings": cleanup = mountSettingsView(content, navigate); break;
         default: content.innerHTML = '<div class="empty-state">Vista no encontrada</div>';
       }
     } catch (err) {
       console.error("renderActiveView failed:", err);
-      content.innerHTML = `<div class="empty-state">Error: ${err.message}</div>`;
+      if (myGen !== viewGeneration) return;
+      recordError(err, "runtime", "views/dashboard.js", 0);
+      content.innerHTML = `<div class="empty-state">Error al abrir la vista: ${esc(err.message)}. Toca «Actualizar datos» en el menú para reintentar (con conexión se descarga y queda guardada).</div>`;
     }
   }
 

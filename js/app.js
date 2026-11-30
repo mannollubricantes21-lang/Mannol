@@ -12,10 +12,12 @@ import { askPermission, notifyConnectionRestored } from "./push-notify.js";
 import { setupUpdateBanner } from "./update-banner.js";
 import { setupTableCards, escapeHtml, toast } from "./ui.js";
 import { setupErrorReporting } from "./error-report.js";
+import { initQueueStorage } from "./offline-queue.js"; // v5.47.0
 import { initTelemetry } from "./telemetry.js";
 import { initPwaInstall } from "./pwa-install.js";
 import { touchBuildInfo } from "./build-info.js"; // v5.45.0: «actualizada hace X min»
 import { startRateWatch } from "./rate-age.js"; // v5.45.0: aviso al admin si la tasa se atrasa
+import { notifyRolePrecache } from "./precache-plan.js"; // v5.48.0: precache por rol (Fase 3)
 import { mountUpdateNotice } from "./components/update-notice.js"; // v5.45.0: aviso de versión nueva en todos los equipos
 import { mountHomeView } from "./views/home.js";
 import { mountPinLoginView } from "./views/pin-login.js";
@@ -135,10 +137,16 @@ function init() {
   // v5.39.2: la red global de errores se instala PRIMERO; cualquier fallo
   // posterior (promesas incluidas) queda registrado y reportable.
   setupErrorReporting();
+  // v5.47.0: la cola de ventas se hidrata desde IndexedDB (localStorage queda
+  // de espejo). Sin await: mientras hidrata, las lecturas van a localStorage.
+  initQueueStorage().catch((err) => console.warn("[App] Cola: hidratación falló:", err));
   // v5.45.0: sella el arranque — si versión/hash cambió, aquí empieza a
   // contar «actualizada hace X min» que se muestra en el pie.
   touchBuildInfo();
   const store = getStore();
+  // v5.48.0 (Fase 3): precache POR ROL — con la sesión restaurada, pide al SW
+  // las vistas del rol (modo avión garantizado aunque no las haya abierto).
+  notifyRolePrecache(store.getState().currentUser?.role);
 
   // Apply initial theme
   applyTheme(store.getState().theme);
@@ -202,6 +210,7 @@ function init() {
         if (user) {
           store.setUser(user);
           store.setAuthMode("user");
+          notifyRolePrecache(user.role); // v5.48.0: vistas del rol recién logueado
         } else {
           store.setUser(null);
         }
@@ -230,15 +239,10 @@ function init() {
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", async (event) => {
       const msg = event.data;
-      if (msg?.type === "retry-sync-sale" && msg.sale) {
-        // Legacy: single sale retry — use new sync system instead
-        try {
-          const { syncOfflineQueue } = await import("./offline-sync.js");
-          await syncOfflineQueue({ silent: true });
-        } catch (err) {
-          console.error("Retry sync failed:", err);
-        }
-      } else if (msg?.type === "flush-queue" || msg?.type === "retry-sync") {
+      // v5.48.0: la rama legacy de «reintentar UNA venta suelta» se ELIMINÓ
+      // (decisión en docs/LEGACY-SYNC.md) — el SW solo necesita
+      // flush-queue/retry-sync: la cola entera se sube, con orden.
+      if (msg?.type === "flush-queue" || msg?.type === "retry-sync") {
         try {
           const { syncOfflineQueue } = await import("./offline-sync.js");
           await syncOfflineQueue({ silent: true });

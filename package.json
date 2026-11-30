@@ -1,6 +1,6 @@
 {
   "name": "mannol-pos",
-  "version": "5.45.1",
+  "version": "5.49.0",
   "description": "MANNOL POS — Sistema de control de ventas y stock multi-almacén con Supabase",
   "type": "module",
   "scripts": {
@@ -24,11 +24,12 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "vitest": "^1.6.0",
-    "@vitest/ui": "^1.6.0",
     "@vitest/coverage-v8": "^1.6.0",
-    "jsdom": "^24.0.0",
+    "@vitest/ui": "^1.6.0",
     "eslint": "^9.6.0",
-    "prettier": "^3.3.2"
+    "globals": "^14.0.0",
+    "jsdom": "^24.0.0",
+    "prettier": "^3.3.2",
+    "vitest": "^1.6.0"
   }
 }

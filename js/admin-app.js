@@ -24,9 +24,11 @@ import { setupUpdateBanner } from "./update-banner.js";
 import { notifyLowStock } from "./push-notify.js";
 import { mountAdminPanel } from "./views/admin.js";
 import { setupErrorReporting } from "./error-report.js";
+import { initQueueStorage } from "./offline-queue.js"; // v5.47.0
 import { touchBuildInfo } from "./build-info.js"; // v5.45.0: «actualizada hace X min»
 import { startRateWatch } from "./rate-age.js"; // v5.45.0: aviso al admin si la tasa se atrasa
-import { mountUpdateNotice } from "./components/update-notice.js"; // v5.45.0: aviso de versión nueva
+import { mountUpdateNotice } from "./components/update-notice.js";
+import { notifyRolePrecache } from "./precache-plan.js"; // v5.48.0: precache por rol // v5.45.0: aviso de versión nueva
 
 // Registro del service worker + banner "Nueva versión disponible".
 // admin.html se puede abrir directo sin pasar por index — así el SW
@@ -38,6 +40,8 @@ async function init() {
   console.info("[Admin] init starting...");
   // v5.39.2: red global de errores también en el panel admin
   setupErrorReporting();
+  // v5.47.0: cola de ventas hidratada desde IndexedDB (ver js/offline-queue.js)
+  initQueueStorage().catch((err) => console.warn("[Admin] Cola: hidratación falló:", err));
   // v5.45.0: sello del build (pie «actualizada hace X min») + vigilantes
   touchBuildInfo();
   startRateWatch(getStore, toast);
@@ -106,6 +110,7 @@ async function init() {
   // Setup global search (Ctrl+K) + montar panel + alertas de stock bajo
   setupAdminSearch();
   mountAdminPanel(container, profile);
+  notifyRolePrecache("admin"); // v5.48.0: paneles del admin al modo avión
   setupAdminShell(container, profile);
   checkLowStockOnce();
 
@@ -336,6 +341,7 @@ function renderAdminLogin(container, errorMessage) {
       // Setup global search + montar panel + alertas de stock bajo
       setupAdminSearch();
       mountAdminPanel(container, profile);
+      notifyRolePrecache("admin"); // v5.48.0: paneles del admin al modo avión
       setupAdminShell(container, profile);
       checkLowStockOnce();
     } catch (err) {

@@ -28,6 +28,121 @@ let _memoryQueue = null; // respaldo si localStorage no existe (tests / modo pri
 let _memoryUploaded = null;
 const _listeners = new Set();
 
+// =====================================================
+// v5.47.0 — La cola vive en MEMORIA + IndexedDB; localStorage queda de espejo
+// =====================================================
+// Fase 2 del plan: la cola ya no depende de la voluntad del navegador —
+// localStorage lo PUEDE VACIAR el navegador (Safari con poca memoria borra
+// claves «antiguas») y se llena con 5 MB. IndexedDB no lo hace y aguanta
+// mucho más. Orden de verdad:
+//   · Arranque: initQueueStorage() hidrata la memoria desde IndexedDB y
+//     mezcla (sin duplicar) con lo que haya en localStorage — NUNCA borra la
+//     clave vieja hasta validar (mitigación del plan).
+//   · Lectura: memoria (ya hidratada) o localStorage si aún no.
+//   · Escritura: memoria + espejo en localStorage + copia en IndexedDB.
+//     Si localStorage se queda sin espacio, con IndexedDB disponible la
+//     venta NO se pierde (antes se lanzaba QuotaExceeded y se avisaba).
+// =====================================================
+const IDB_NAME = "mannol-offline-v1";
+const IDB_STORE = "kv";
+let _hydrated = false;
+let _idbPromise = null;
+
+const _idbAvailable = () => {
+  try { return typeof indexedDB !== "undefined" && !!indexedDB; } catch { return false; }
+};
+
+function idbOpen() {
+  if (!_idbAvailable()) return null;
+  if (_idbPromise) return _idbPromise;
+  _idbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => { try { req.result.createObjectStore(IDB_STORE); } catch {} };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return _idbPromise;
+}
+
+async function idbGet(key) {
+  const db = await idbOpen();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const req = db.transaction(IDB_STORE, "readonly").objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result ?? null);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+
+async function idbSet(key, value) {
+  const db = await idbOpen();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put(value, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch { resolve(false); }
+  });
+}
+
+/**
+ * Pura (testeable): mezcla dos versiones de la cola sin duplicar. Para el
+ * mismo id gana la más nueva (_queuedAt/createdAt). La usa el arranque para
+ * juntar lo que quedó en localStorage con lo que ya estaba en IndexedDB.
+ */
+export function mergeQueueLists(a, b) {
+  const out = new Map();
+  for (const s of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+    if (!s || typeof s !== "object" || !s.id) continue;
+    const prev = out.get(s.id);
+    if (!prev) { out.set(s.id, s); continue; }
+    const ta = Number(prev._queuedAt ?? prev.createdAt ?? 0);
+    const tb = Number(s._queuedAt ?? s.createdAt ?? 0);
+    out.set(s.id, tb >= ta ? s : prev);
+  }
+  return [...out.values()];
+}
+
+/**
+ * v5.47.0: hidrata la cola desde IndexedDB (+ espejo localStorage) al arrancar.
+ * Idempotente; la llaman app.js y admin-app.js. Sin IndexedDB (navegadores
+ * viejos, tests) todo sigue funcionando igual que siempre con localStorage.
+ * @returns {Promise<number>} ventas en cola tras la hidratación
+ */
+export async function initQueueStorage() {
+  if (_hydrated) return readQueue().length;
+  try {
+    const [idbQueue, idbUploaded] = await Promise.all([idbGet(QUEUE_KEY), idbGet(UPLOADED_KEY)]);
+    // AHORA sí: la memoria es la fuente; la lectura de localStorage de arriba
+    // fue la fallback mientras hidratábamos.
+    const s = ls();
+    const lsQueue = s ? parseList(s.getItem(QUEUE_KEY)) : (_memoryQueue || []);
+    let lsUploaded = [];
+    try {
+      const v = s ? JSON.parse(s.getItem(UPLOADED_KEY) || "[]") : (_memoryUploaded || []);
+      if (Array.isArray(v)) lsUploaded = v.filter((x) => typeof x === "string");
+    } catch {}
+    _memoryQueue = mergeQueueLists(lsQueue, Array.isArray(idbQueue) ? idbQueue : []);
+    _memoryUploaded = [...new Set([...(Array.isArray(idbUploaded) ? idbUploaded : []), ...lsUploaded])].slice(-UPLOADED_MAX);
+    _hydrated = true;
+    // Sincroniza espejo + IndexedDB con la mezcla (y avisa a los banners)
+    if (_memoryQueue.length > 0 || lsQueue.length > 0) writeQueue(_memoryQueue);
+    return _memoryQueue.length;
+  } catch (err) {
+    _hydrated = true; // igualmente la memoria ya es la fuente (aunque venga vacía)
+    console.warn("[Cola] hidratación desde IndexedDB falló:", err);
+    return readQueue().length;
+  }
+}
+
 function ls() {
   try {
     return typeof localStorage !== "undefined" && localStorage ? localStorage : null;
@@ -49,23 +164,42 @@ function parseList(raw) {
 
 /** Lista actual de ventas en cola (copia fresca del almacenamiento). */
 export function readQueue() {
+  // v5.47.0: tras HIDRATAR (initQueueStorage, al arrancar) la fuente es la
+  // memoria — IndexedDB ya cargada, y si el espejo localStorage estaba lleno,
+  // la memoria es lo único que tiene la venta. Antes de hidratar se lee
+  // localStorage, que siempre está al día (espejo).
+  if (_hydrated) return _memoryQueue ? _memoryQueue.map((x) => ({ ...x })) : [];
   const s = ls();
-  if (!s) return _memoryQueue ? _memoryQueue.map((x) => ({ ...x })) : [];
+  if (!s) return [];
   return parseList(s.getItem(QUEUE_KEY));
 }
 
 function writeQueue(list) {
   const s = ls();
   if (!s) {
+    // Sin localStorage (tests / modo privado): memoria + IndexedDB si existe
     _memoryQueue = list.map((x) => ({ ...x }));
-  } else {
-    // Puede lanzar QuotaExceededError: el que llama decide cómo avisar.
-    s.setItem(QUEUE_KEY, JSON.stringify(list));
+    if (_idbAvailable()) idbSet(QUEUE_KEY, list).catch(() => {});
+    notify();
+    return;
   }
+  try {
+    // Puede lanzar QuotaExceededError…
+    s.setItem(QUEUE_KEY, JSON.stringify(list));
+    _memoryQueue = list.map((x) => ({ ...x }));
+  } catch (err) {
+    // v5.47.0: con IndexedDB disponible la cola está a salvo aunque el espejo
+    // localStorage esté lleno — la venta NO se pierde ni se tira el error.
+    if (!_idbAvailable()) throw err;
+    console.warn("[Cola] localStorage sin espacio — la cola queda en IndexedDB:", err?.name || err);
+    _memoryQueue = list.map((x) => ({ ...x }));
+  }
+  if (_idbAvailable()) idbSet(QUEUE_KEY, list).catch(() => {});
   notify();
 }
 
 function readUploaded() {
+  if (_hydrated) return _memoryUploaded ? [..._memoryUploaded] : [];
   const s = ls();
   if (!s) return _memoryUploaded ? [..._memoryUploaded] : [];
   try {
@@ -88,14 +222,14 @@ export function markUploaded(clientRef) {
   const list = readUploaded().filter((x) => x !== clientRef);
   list.push(clientRef);
   const trimmed = list.slice(-UPLOADED_MAX);
+  _memoryUploaded = trimmed; // v5.47.0: la memoria es la fuente tras hidratar
   const s = ls();
-  if (!s) {
-    _memoryUploaded = trimmed;
-    return;
+  if (s) {
+    try {
+      s.setItem(UPLOADED_KEY, JSON.stringify(trimmed));
+    } catch {}
   }
-  try {
-    s.setItem(UPLOADED_KEY, JSON.stringify(trimmed));
-  } catch {}
+  if (_idbAvailable()) idbSet(UPLOADED_KEY, trimmed).catch(() => {});
 }
 
 /**
@@ -120,6 +254,17 @@ export function removeFromQueue(id) {
   return next.length !== list.length;
 }
 
+/**
+ * Vacía TODA la cola local (v5.49.0: reinicio de datos de operación).
+ * Borra memoria, espejo localStorage e IndexedDB; el admin la usa después
+ * de borrar las ventas en la base para que este equipo no quede con ventas
+ * pendientes que ya no existen en ningún otro lado.
+ */
+export async function clearQueue() {
+  await initQueueStorage();
+  writeQueue([]);
+}
+
 /** Actualiza campos de una venta en cola. Devuelve la venta actualizada o null. */
 export function updateQueuedSale(id, patch) {
   const list = readQueue();
@@ -138,10 +283,23 @@ export function updateQueuedSale(id, patch) {
  * Migración única: las versiones anteriores guardaban la cola dentro del
  * estado general. store.js llama a esto al cargar, ANTES de reescribir ese
  * estado, así ninguna venta pendiente se pierde.
+ *
+ * v5.48.0 (Fase 3) — DECISIÓN ESCRITA (docs/LEGACY-SYNC.md): la migración
+ * SE MANTIENE con fecha de caducidad (30/6/2027): por si un equipo no abrió
+ * la app desde v5.13 y tiene ventas pendientes ahí. Después ya no importa
+ * nada; la clave vieja no se borra, solo queda sin efecto.
  * @returns {number} ventas importadas
  */
+export const LEGACY_IMPORT_UNTIL = "2027-06-30T23:59:59Z";
+
 export function importLegacyQueue(legacyList) {
   if (!Array.isArray(legacyList) || legacyList.length === 0) return 0;
+  try {
+    if (Date.now() > Date.parse(LEGACY_IMPORT_UNTIL)) {
+      console.info("[Cola] Migración del estado viejo (pre-v5.13) caducada el 30/6/2027 — se omite");
+      return 0;
+    }
+  } catch {}
   const list = readQueue();
   const ids = new Set(list.map((s) => s.id));
   const refs = new Set(list.map((s) => s.clientRef).filter(Boolean));

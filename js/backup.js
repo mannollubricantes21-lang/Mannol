@@ -20,7 +20,10 @@ const fecha = (ms) => {
 const ESTADO = { COMPLETADA: "Completada", PENDIENTE: "Por confirmar", CANCELADA: "Cancelada" };
 
 /**
- * @param {object} d  { warehouses, products, stock, managers, sales, closures, from, to, now }
+ * @param {object} d  { warehouses, products, stock, managers, sales, closures, from, to, now,
+ *   // v5.46.0 — esquema completo (todas opcionales; si falta una, su hoja sale con cabecera sola):
+ *   users, settings, rates, rateConfig, cards, cardMovements,
+ *   stockTransfers, transferRequests, commissionPayouts, sellerPayouts }
  * @returns {{ name: string, rows: any[][] }[]}
  */
 export function buildBackupSheets(d = {}) {
@@ -91,6 +94,99 @@ export function buildBackupSheets(d = {}) {
       r2(c.totalUSD ?? c.totalUsd), c.createdByName || ""]);
   }
 
+  // ===== v5.46.0 — esquema completo =====
+  const users = d.users || [];
+  const settingsRow = Array.isArray(d.settings) ? d.settings[0] : null;
+  const ratesRows = d.rates || [];
+  const rateCfg = Array.isArray(d.rateConfig) ? d.rateConfig[0] : null;
+  const cards = d.cards || [];
+  const cardMovs = d.cardMovements || [];
+  const cardName = (id) => cards.find((c) => c.id === id)?.name || "";
+  const transfers = d.stockTransfers || [];
+  const treqs = d.transferRequests || [];
+  const payouts = d.commissionPayouts || [];
+  const sellerPays = d.sellerPayouts || [];
+  const managerName = (id) => (d.managers || []).find((m) => m.id === id)?.name || "";
+
+  const usuarios = [["Usuario", "Nombre", "Email", "Rol", "Almacén", "Activo"]];
+  for (const u of [...users].sort((a, b) => String(a.username).localeCompare(String(b.username)))) {
+    usuarios.push([u.username || "", u.displayName || u.display_name || "", u.email || "",
+      u.role || "", u.warehouseName || u.warehouseCode || "", u.active === false ? "No" : "Sí"]);
+  }
+
+  // Ajustes como pares clave/valor. NUNCA incluye pin_code / pin_salt / pin_hash:
+  // el PIN no viaja en la copia (no se puede reconstruir desde el hash y no debe
+  // quedar en claro en un Excel que viaja por correo o Drive).
+  const ajustes = [["Ajuste", "Valor"]];
+  if (settingsRow) {
+    ajustes.push(
+      ["Nombre del negocio", settingsRow.businessName || ""],
+      ["Sincronización elToque habilitada", settingsRow.elToqueEnabled === false ? "No" : "Sí"],
+      ["Margen elToque", settingsRow.elToqueMarkup ?? ""],
+      ["Recargos del pago mixto", Array.isArray(settingsRow.mixSurchargeOptions) ? settingsRow.mixSurchargeOptions.join(", ") : ""],
+      ["Recargo del pago mixto por defecto", settingsRow.mixSurchargeDefault ?? ""],
+      ["Redirección de fin de semana", settingsRow.weekendRedirectEnabled ? "Sí" : "No"],
+      ["Última sincronización de tasa", settingsRow.lastRateSync ? fecha(settingsRow.lastRateSync) : ""],
+    );
+  }
+
+  const tasas = [["Moneda", "Tasa (USD)", "Fuente", "Actualizada"]];
+  for (const r of ratesRows) {
+    tasas.push([r.currency || r.id || "", r2(r.rateUSD), r.source || "", r.updatedAt ? fecha(r.updatedAt) : ""]);
+  }
+
+  const configTasas = [["Modo de margen", "Margen USD", "Margen EUR", "Tasa manual USD", "Tasa manual EUR",
+    "Última tasa USD", "Última tasa EUR", "Auto-sincronización", "Última sincronización"]];
+  if (rateCfg) {
+    configTasas.push([
+      rateCfg.markupMode || "", rateCfg.markupUsd ?? "", rateCfg.markupEur ?? "",
+      rateCfg.manualUsdRate ?? "", rateCfg.manualEurRate ?? "",
+      rateCfg.lastUsdRate ?? "", rateCfg.lastEurRate ?? "",
+      rateCfg.autoSync === false ? "No" : "Sí",
+      rateCfg.lastSyncAt ? fecha(rateCfg.lastSyncAt) : "",
+    ]);
+  }
+
+  const tarjetas = [["Nombre", "Banco", "Últimos 4", "Saldo inicial", "Moneda", "Activa"]];
+  for (const c of cards) {
+    tarjetas.push([c.name || "", c.bank || "", c.last4 || "", r2(c.initialBalance), c.balanceCurrency || "", c.active === false ? "No" : "Sí"]);
+  }
+
+  const movsTarjeta = [["Fecha", "Tarjeta", "Tipo", "Monto", "Moneda", "Nota", "Hecho por"]];
+  for (const m of cardMovs) {
+    movsTarjeta.push([m.createdAt ? fecha(m.createdAt) : "", cardName(m.cardId), m.movementType || "",
+      r2(m.amount), m.currency || "", m.note || "", m.userName || ""]);
+  }
+
+  const traspasos = [["Código", "Producto", "Cantidad", "Origen", "Destino", "Estado", "Solicitó", "Procesó", "Fecha", "Nota"]];
+  for (const t of transfers) {
+    traspasos.push([t.code || t.id, t.productName || prodName(t.productId), Number(t.quantity) || 0,
+      whName(t.fromWarehouseId), whName(t.toWarehouseId), t.status || "",
+      t.requestedByName || "", t.processedByName || "",
+      fecha(t.processedAt || t.createdAt || ""), t.note || ""]);
+  }
+
+  const solTraspasos = [["Código", "Producto", "Cantidad", "Origen", "Destino", "Estado", "Solicitó", "Resolvió", "Creada", "Nota"]];
+  for (const t of treqs) {
+    solTraspasos.push([t.code || t.id, t.productName || prodName(t.productId), Number(t.quantity) || 0,
+      whName(t.fromWarehouseId), whName(t.toWarehouseId), t.status || "",
+      t.requestedByName || "", t.resolvedByName || "",
+      t.createdAt ? fecha(t.createdAt) : "", t.note || ""]);
+  }
+
+  const pagosGestores = [["Gestor", "Año", "Mes", "Pagado el", "Pagado por"]];
+  for (const p of payouts) {
+    pagosGestores.push([managerName(p.managerId), p.year ?? "", p.month ?? "",
+      p.paidAt ? fecha(p.paidAt) : "", String(p.paidBy || "")]);
+  }
+
+  const pagosVendedores = [["Almacén", "Turno", "Vendedor", "Año", "Mes", "USD", "MN", "Pagado el", "Pagado por"]];
+  for (const p of sellerPays) {
+    pagosVendedores.push([whName(p.warehouseId), p.shiftKey || "", p.sellerName || "",
+      p.year ?? "", p.month ?? "", r2(p.amountUsd), r2(p.amountMn),
+      p.paidAt ? fecha(p.paidAt) : "", String(p.paidBy || "")]);
+  }
+
   const ok = sales.filter((s) => s.status !== "CANCELADA");
   const resumen = [
     ["Copia de seguridad MANNOL", ""],
@@ -102,6 +198,13 @@ export function buildBackupSheets(d = {}) {
     ["Productos", products.length],
     ["Almacenes", warehouses.length],
     ["Gestores", (d.managers || []).length],
+    ["Usuarios", users.length],
+    ["Tarjetas", cards.length],
+    ["Movimientos de tarjeta", cardMovs.length],
+    ["Traspasos", transfers.length],
+    ["Solicitudes de traspaso", treqs.length],
+    ["Pagos de gestores", payouts.length],
+    ["Pagos de vendedores", sellerPays.length],
   ];
 
   return [
@@ -113,5 +216,16 @@ export function buildBackupSheets(d = {}) {
     { name: "Almacenes", rows: almacenes },
     { name: "Gestores", rows: gestores },
     { name: "Cierres de caja", rows: cierres },
+    // v5.46.0 — esquema completo
+    { name: "Usuarios", rows: usuarios },
+    { name: "Ajustes", rows: ajustes },
+    { name: "Tasas", rows: tasas },
+    { name: "Config tasas", rows: configTasas },
+    { name: "Tarjetas", rows: tarjetas },
+    { name: "Movimientos de tarjeta", rows: movsTarjeta },
+    { name: "Traspasos", rows: traspasos },
+    { name: "Solicitudes traspaso", rows: solTraspasos },
+    { name: "Pagos gestores", rows: pagosGestores },
+    { name: "Pagos vendedores", rows: pagosVendedores },
   ];
 }
