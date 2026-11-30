@@ -14,6 +14,14 @@
 - **Fallo parcial:** si el borrado se corta a mitad (no hay transacción), el error
   ahora lista qué tablas ya se borraron.
 - **Texto:** «esta computadora» → «este dispositivo» (la app se usa en móviles).
+- **Tarjetas, trazabilidad:** `card_movements.sale_id` es `text` desde v3, pero el
+  cliente lo anulaba (`nullIfNotUuid`), así que ningún movimiento quedaba ligado a su
+  venta. Ahora se envía `sale.id`. Si la base es antigua y la columna aún es uuid
+  (22P02), reintenta sin el vínculo.
+- **Tarjetas, idempotencia:** nuevo índice único `uq_card_movements_sale_once`
+  (`sale_id` donde tipo SALE). Un reintento tras perder la respuesta de red ya no
+  duplica el saldo de la tarjeta; el 23505 se trata como éxito. Correr `instalar.sql`
+  (o solo ese `create unique index`) en Supabase.
 
 ## v5.49.0 (2026-11-30) — Nuevo: «Reiniciar datos» en Administración para empezar de cero
 

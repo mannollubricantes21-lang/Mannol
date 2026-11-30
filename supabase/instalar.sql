@@ -757,6 +757,10 @@ alter table public.card_movements enable row level security;
 
 create index if not exists idx_card_movements_card_created on public.card_movements (card_id, created_at desc);
 create index if not exists idx_card_movements_sale on public.card_movements (sale_id) where sale_id is not null;
+-- v5.49.2: un solo movimiento SALE por venta (idempotencia: un reintento no duplica el saldo).
+-- Las filas antiguas tienen sale_id NULL (el cliente lo anulaba), así que no chocan.
+create unique index if not exists uq_card_movements_sale_once
+  on public.card_movements (sale_id) where movement_type = 'SALE' and sale_id is not null;
 
 -- =====================================================
 -- 3. stock_transfers (transferencias de mercancía entre almacenes)

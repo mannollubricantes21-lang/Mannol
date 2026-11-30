@@ -3744,11 +3744,18 @@ export async function recordCardMovementForSale(sale) {
       userName: sale.userName,
       createdAt: Date.now(),
     });
-    // card_movements.sale_id y .user_id son uuid en la BD; sale.id es "S-..."
-    // y sale.userId puede ser "pin-..." → enviar null en vez de romper (22P02).
-    r.sale_id = nullIfNotUuid(r.sale_id);
+    // sale_id es text (referencia a sales.id = "S-...") desde v3; user_id sí es uuid
+    // y sale.userId puede ser "pin-..." → null en vez de romper (22P02).
+    r.sale_id = sale.id ? String(sale.id) : null;
     r.user_id = nullIfNotUuid(r.user_id);
-    const { error } = await s.from("card_movements").insert(r);
+    let { error } = await s.from("card_movements").insert(r);
+    // Base antigua con sale_id uuid: reintentar sin el vínculo en vez de perder el movimiento.
+    if (error?.code === "22P02" && r.sale_id) {
+      ({ error } = await s.from("card_movements").insert({ ...r, sale_id: null }));
+    }
+    // Índice único (sale_id, tipo SALE): el movimiento ya estaba registrado (reintento
+    // tras perder la respuesta, o venta re-guardada) → éxito idempotente, sin duplicar saldo.
+    if (error?.code === "23505") return;
     if (error) throw error;
   } catch (err) {
     // v5.17: se lanza (antes se tragaba y el movimiento de la tarjeta se
