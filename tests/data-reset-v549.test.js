@@ -102,7 +102,7 @@ describe("describePendingQueue", () => {
 });
 
 describe("wipeTables con Supabase simulado", () => {
-  // Cliente mínimo: from(table).delete().neq("id", null) → se registra la llamada
+  // Cliente mínimo: from(table).delete().not("id","is",null) → se registra la llamada
   function fakeSb(failOn = null) {
     const calls = [];
     return {
@@ -111,7 +111,8 @@ describe("wipeTables con Supabase simulado", () => {
         return {
           delete() {
             return {
-              neq(_col, _v) {
+              not(_col, _op, _v) {
+                if (_op !== "is" || _v !== null) return Promise.resolve({ error: { message: "filtro inesperado" } });
                 calls.push(table);
                 if (failOn === table) return Promise.resolve({ error: { message: "new row violates row-level security policy" } });
                 return Promise.resolve({ error: null });
@@ -143,8 +144,14 @@ describe("wipeTables con Supabase simulado", () => {
     expect(sb.calls).toEqual(["daily_closures"]); // se detiene: sales nunca se tocó
   });
 
+  it("si falla a mitad, el error lista lo que ya se borró", async () => {
+    const sb = fakeSb("sales");
+    const plan = buildWipePlan(["ventas"]);
+    await expect(wipeTables(sb, plan)).rejects.toThrow(/Ya se habían borrado: daily_closures/);
+  });
+
   it("un error genérico nombra la tabla culpable", async () => {
-    const sb = { from: () => ({ delete: () => ({ neq: () => Promise.resolve({ error: { message: "network timeout" } }) }) }) };
+    const sb = { from: () => ({ delete: () => ({ not: () => Promise.resolve({ error: { message: "network timeout" } }) }) }) };
     await expect(wipeTables(sb, buildWipePlan(["ventas"]))).rejects.toThrow(/daily_closures/);
   });
 });

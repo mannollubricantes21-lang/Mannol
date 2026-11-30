@@ -184,24 +184,29 @@ export async function fetchTableCounts(sb, tables) {
 
 /**
  * Borra las tablas EN ORDEN. Todas tienen columna id (uuid o texto), así que
- * `id ≠ null` = todas las filas, sin leer nada. onProgress(done, total, table).
+ * `id IS NOT NULL` = todas las filas, sin leer nada. (NO usar .neq("id", null): PostgREST lo envía como la cadena "null" y falla en columnas uuid.) onProgress(done, total, table).
  */
 export async function wipeTables(sb, tables, { onProgress } = {}) {
   const done = [];
+  // Si falla a mitad, el error dice QUÉ ya se borró (no hay transacción: el borrado va tabla por tabla).
+  const withDone = (msg) =>
+    done.length ? `${msg} Ya se habían borrado: ${done.join(", ")}. La copia de seguridad descargada tiene todo.` : msg;
   for (let i = 0; i < tables.length; i++) {
     const { table } = tables[i];
     try {
-      const { error } = await sb.from(table).delete().neq("id", null);
+      const { error } = await sb.from(table).delete().not("id", "is", null);
       if (error) throw error;
     } catch (err) {
       const msg = String(err?.message || err || "");
       if (/row-level security|permission denied|42501|violates/i.test(msg)) {
         const missing = WIPE_SQL_NEEDED.includes(table) ? table : "esta tabla";
         throw new Error(
-          `La base rechazó borrar en ${missing} (falta la policy de v5.49.0). Pega el SQL de la sección de ayuda en Supabase y vuelve a intentarlo.`,
+          withDone(
+            `La base rechazó borrar en ${missing} (falta la policy de v5.49.0). Pega el SQL de la sección de ayuda en Supabase y vuelve a intentarlo.`,
+          ),
         );
       }
-      throw new Error(`No se pudo borrar en ${table}: ${msg || "error desconocido"}`);
+      throw new Error(withDone(`No se pudo borrar en ${table}: ${msg || "error desconocido"}`));
     }
     done.push(table);
     onProgress?.(i + 1, tables.length, table);

@@ -22,7 +22,7 @@ export function mountDataResetPanel(content) {
     <div class="card bk">
       <div class="card-header"><h3 class="card-title">${icon("trash", 16)} Reiniciar datos de operación</h3></div>
       <div class="card-content" style="display:flex;flex-direction:column;gap:0.875rem">
-        <p class="text-sm" style="margin:0;max-width:62ch">Borra los datos de <strong>operación</strong> para empezar de cero: ventas, cierres de caja, comisiones, traspasos y lo demás que marques abajo. <strong>Se conservan</strong> los usuarios, gestores, almacenes, productos, categorías, marcas, el stock actual, las tasas y los ajustes. Antes de borrar nada, la app descarga sola una copia completa en Excel a esta computadora — guárdala en otro sitio (correo, Drive, memoria) porque el borrado <strong>no se puede deshacer</strong>.</p>
+        <p class="text-sm" style="margin:0;max-width:62ch">Borra los datos de <strong>operación</strong> para empezar de cero: ventas, cierres de caja, comisiones, traspasos y lo demás que marques abajo. <strong>Se conservan</strong> los usuarios, gestores, almacenes, productos, categorías, marcas, el stock actual, las tasas y los ajustes. Antes de borrar nada, la app descarga sola una copia completa en Excel a este dispositivo — guárdala en otro sitio (correo, Drive, memoria) porque el borrado <strong>no se puede deshacer</strong>.</p>
 
         <div id="dr-groups" style="display:flex;flex-direction:column;gap:0.5rem">
           ${WIPE_GROUPS.map((g) => `
@@ -39,7 +39,7 @@ export function mountDataResetPanel(content) {
           </div>
           <label class="text-xs" style="display:flex;gap:0.5rem;align-items:center;padding-bottom:0.45rem">
             <input type="checkbox" id="dr-ack" />
-            <span>Entiendo que es irreversible y que la copia quedará solo en esta computadora</span>
+            <span>Entiendo que es irreversible y que la copia quedará solo en este dispositivo</span>
           </label>
         </div>
 
@@ -147,7 +147,7 @@ export function mountDataResetPanel(content) {
       try {
         await clearQueue();
       } catch {}
-      status.textContent = "Listo. " + formatWipeSummary(plan, {}) + " La copia quedó descargada en esta computadora.";
+      status.textContent = "Listo. " + formatWipeSummary(plan, {}) + " La copia quedó descargada en este dispositivo.";
       toast("Datos de operación borrados (" + done.length + " tablas)", "success");
       fetchTableCountsFrom(getSupabase, allTables); // refresca conteos (deben quedar en 0)
     } catch (err) {

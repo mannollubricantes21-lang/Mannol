@@ -1,5 +1,20 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.49.2 — Corrección: «Reiniciar datos» fallaba en tablas uuid
+
+- **Bug:** el borrado usaba `.delete().neq("id", null)`. PostgREST lo envía como
+  la cadena `"null"`: en columnas `text` borraba todo por casualidad, pero en
+  columnas `uuid` fallaba con `invalid input syntax for type uuid: "null"`
+  (primer fallo visible: `card_movements`). Solo `sales`, `commission_payouts`
+  y `seller_payouts` tienen `id text`; las otras 9 tablas son uuid.
+- **Arreglo:** `.delete().not("id", "is", null)` (`id IS NOT NULL`), válido para
+  ambos tipos de id.
+- **Tests:** el mock aceptaba `neq()` con cualquier argumento y por eso no lo
+  detectó; ahora exige `not("id","is",null)`. Nuevo test del mensaje de fallo parcial.
+- **Fallo parcial:** si el borrado se corta a mitad (no hay transacción), el error
+  ahora lista qué tablas ya se borraron.
+- **Texto:** «esta computadora» → «este dispositivo» (la app se usa en móviles).
+
 ## v5.49.0 (2026-11-30) — Nuevo: «Reiniciar datos» en Administración para empezar de cero
 
 > Una opción que el negocio pidió explícitamente: borrar TODAS las ventas,
