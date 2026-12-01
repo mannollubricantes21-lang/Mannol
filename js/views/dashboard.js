@@ -12,7 +12,7 @@ import { openDiagnosticsDialog } from "../diagnostics.js"; // v5.45.0: soporte e
 import { getUpdateState } from "../update-banner.js"; // v5.45.0: aviso de versión nueva
 import { subscribeSales, listWarehouses, listManagers, listCards, listCategories, listSalesInRange } from "../db.js";
 import { computeClosureStats, buildClosureShareText } from "../sales-stats.js"; // v5.18.0: «Cierre de hoy»
-import { computeSellerEarnings, renderSellerEarningsCard, monthRange } from "../seller-earnings.js";
+import { computeSellerEarnings, renderSellerEarningsCard, monthRange, salesOfSeller } from "../seller-earnings.js";
 import { logout } from "../auth.js";
 import { formatMoney, formatDate, formatDateShort, skeletonCard, skeletonStatCard } from "../currency.js";
 import { toast, icon, esc, brandMark } from "../ui.js";
@@ -544,7 +544,7 @@ export function mountDashboardView(container, navigate) {
       const r = monthRange(Date.now(), -1);
       prevLoading = true;
       listSalesInRange({ warehouseId: warehouse.id, from: r.from, to: r.to })
-        .then((list) => { prevSales = list; })
+        .then((list) => { prevSales = list ? salesOfSeller(list, user, warehouse) : list; })
         .catch(() => {})
         .finally(() => { prevLoading = false; if (!isLoading) renderOverview(); });
     }
@@ -828,7 +828,8 @@ export function mountDashboardView(container, navigate) {
       return () => {};
     }
     const unsub = subscribeSales((items) => {
-      sales = items;
+      // v5.51.27: cada perfil ve solo sus ventas (el stock sigue siendo compartido)
+      sales = salesOfSeller(items, user, sellerWh || warehouse);
       isLoading = false;
       renderOverview();
     }, { warehouseId: warehouse.id });

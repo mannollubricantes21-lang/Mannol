@@ -62,6 +62,44 @@ export function saleSellerSlot(sale, warehouse) {
   return 1;
 }
 
+const _UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const _norm = (v) => String(v == null ? "" : v).trim().toLowerCase();
+// Nombre con el que entra cada vendedor (igual que en la pantalla de PIN)
+const _slotName = (wh, slot) => _norm((slot === 2 ? wh && wh.sellerWeekendName : wh && wh.sellerName) || `Vendedor ${slot}`);
+
+/**
+ * v5.51.27 — Ventas que le tocan a quien tiene la sesión abierta. El STOCK es del
+ * almacén (compartido), pero las VENTAS son de cada perfil:
+ *  · «empleado_pin» con dos vendedores (cada uno con su PIN): solo las del vendedor
+ *    que entró (1 o 2). La venta lleva sellerSlot; las antiguas sin ese dato se
+ *    reconocen por el nombre con que se registraron.
+ *  · Cuenta de usuario normal (almacén/vendedor): solo las que registró esa cuenta.
+ *  · Resto (admin, gestor, una sola persona, PIN único): todas las del almacén.
+ */
+export function salesOfSeller(sales, user, warehouse = null) {
+  const list = Array.isArray(sales) ? sales : [];
+  if (!user) return list;
+  if (user.role === "empleado_pin") {
+    const slot = user.sellerSlot === 1 || user.sellerSlot === 2 ? user.sellerSlot : null;
+    if (!slot) return list;
+    const other = slot === 1 ? 2 : 1;
+    const mine = new Set([_norm(user.displayName), _norm(user.sellerName), _slotName(warehouse, slot)].filter(Boolean));
+    const theirs = _slotName(warehouse, other);
+    return list.filter((s) => {
+      const sl = Number(s && s.sellerSlot);
+      if (sl === 1 || sl === 2) return sl === slot;
+      const un = _norm(s && s.userName);
+      if (un && mine.has(un)) return true;
+      if (un && un === theirs) return false;
+      return saleSellerSlot(s, warehouse) === slot; // nombre desconocido: como antes (vendedor 1)
+    });
+  }
+  if ((user.role === "warehouse" || user.role === "vendedor") && _UUID_RE.test(String(user.id || ""))) {
+    return list.filter((s) => s && s.userId === user.id);
+  }
+  return list;
+}
+
 /** ¿Sábado o domingo? (hora local del equipo, igual que el resto de la app) */
 export function isWeekendDay(ms) {
   const d = new Date(ms).getDay();

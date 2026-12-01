@@ -4,6 +4,7 @@
 
 import { getStore } from "../store.js";
 import { subscribeSales, updateSaleStatus } from "../db.js";
+import { salesOfSeller } from "../seller-earnings.js";
 import { formatMoney, formatDate, formatDateShort, formatWhen, CURRENCY_LABELS, STATUS_LABELS, skeletonStatCard, skeletonRow } from "../currency.js";
 import { toast, icon, showModal, closeModal, esc, copyText, openWhatsApp, confirmDialog } from "../ui.js";
 import { buildTicketText, cartFromSale, mnRateLabel, paymentSummary } from "../ticket.js";
@@ -472,11 +473,8 @@ export function mountSalesHistoryView(container, navigate) {
   }
 
   const unsub = subscribeSales((items) => {
-    if (user?.role === "vendedor" || user?.role === "warehouse") {
-      sales = items.filter((s) => s.userId === user.id || s.warehouseId === user.warehouseId);
-    } else {
-      sales = items;
-    }
+    // v5.51.27: cada perfil ve SOLO sus ventas (el stock sí es compartido del almacén)
+    sales = salesOfSeller(items, user, warehouse);
     isLoading = false;
     render();
   }, warehouse ? { warehouseId: warehouse.id } : {});

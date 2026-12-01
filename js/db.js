@@ -2279,7 +2279,7 @@ export async function listSalesInRange({ warehouseId = null, from, to } = {}) {
 export const SALE_COLUMNS = new Set([
   "id", "code", "client_ref",
   "warehouse_id", "warehouse_name", "warehouse_code",
-  "user_id", "user_name",
+  "user_id", "user_name", "seller_slot", // v5.51.27: qué vendedor (1 o 2) la hizo
   "manager_id", "manager_name", "manager_code",
   "customer_name",
   "items", "total_amount", "total_usd",
@@ -2362,7 +2362,12 @@ export async function saveSale(sale) {
   try {
     // Idempotency via client_ref unique constraint
     const r = sanitizeSaleRow(toRow({ ...sale, syncedAt: sale.syncedAt || Date.now() }));
-    const { error } = await s.from("sales").upsert(r, { onConflict: "id" });
+    let { error } = await s.from("sales").upsert(r, { onConflict: "id" });
+    // v5.51.27: si la columna seller_slot aún no existe (SQL sin ejecutar), se guarda lo demás
+    if (error && /seller_slot/.test(`${error.message || ""} ${error.details || ""}`)) {
+      const { seller_slot: _ss, ...rest } = r;
+      ({ error } = await s.from("sales").upsert(rest, { onConflict: "id" }));
+    }
     if (error) {
       // If duplicate client_ref, treat as success (idempotent)
       if (error.code === "23505" && error.message.includes("client_ref")) {
