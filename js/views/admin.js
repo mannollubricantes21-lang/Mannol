@@ -3868,9 +3868,15 @@ export function mountAdminView(container, navigateOrUser) {
         <div style="display:flex;flex-direction:column;gap:0.75rem">
           <div>
             <label class="label label-xs">Producto *</label>
-            <select class="select" id="se-product">
+            <select class="select" id="se-product" hidden aria-hidden="true" tabindex="-1">
               ${activeProducts.map((p) => `<option value="${esc(p.id)}" ${p.id === presetProductId ? "selected" : ""}>${esc(p.name)}${p.sku ? ` (${esc(p.sku)})` : ""}</option>`).join("")}
             </select>
+            <button type="button" class="select" id="se-product-btn" aria-haspopup="listbox" aria-expanded="false"
+              style="width:100%;display:flex;align-items:center;gap:0.6rem;text-align:left;cursor:pointer"></button>
+            <div id="se-product-panel" hidden style="margin-top:0.4rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-elevated);overflow:hidden">
+              <input type="search" class="input" id="se-product-search" placeholder="Buscar por nombre, marca o código…" aria-label="Buscar producto" autocomplete="off" style="width:100%;border:0;border-bottom:1px solid var(--border);border-radius:0" />
+              <div id="se-product-list" role="listbox" aria-label="Productos" style="max-height:min(50vh,22rem);overflow-y:auto"></div>
+            </div>
           </div>
           <div>
             <label class="label label-xs">Almacén (local) *</label>
@@ -3924,6 +3930,89 @@ export function mountAdminView(container, navigateOrUser) {
     setTimeout(refreshCurrent, 0);
     document.querySelector("#se-product").addEventListener("change", refreshCurrent);
     document.querySelector("#se-warehouse").addEventListener("change", refreshCurrent);
+
+    // Selector de producto con miniatura y agrupado por marca (reemplaza la lista
+    // nativa del <select>, que solo mostraba «nombre (código)» sin foto ni marca).
+    // El <select> oculto sigue siendo la fuente del valor (#se-product).
+    (function mountProductPicker() {
+      const sel = document.querySelector("#se-product");
+      const btn = document.querySelector("#se-product-btn");
+      const panel = document.querySelector("#se-product-panel");
+      const search = document.querySelector("#se-product-search");
+      const list = document.querySelector("#se-product-list");
+      if (!sel || !btn || !panel || !search || !list) return;
+
+      const norm = (v) => String(v ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const thumb = (p, size) => {
+        const url = p.thumbUrl || p.imageUrl;
+        const box = `width:${size}rem;height:${size}rem;border-radius:var(--radius-sm);flex-shrink:0;`;
+        return url
+          ? `<img src="${esc(url)}" alt="" loading="lazy" style="${box}object-fit:cover;border:1px solid var(--border);background:var(--bg-soft)" />`
+          : `<div style="${box}border:1px dashed var(--border);display:flex;align-items:center;justify-content:center;color:var(--text-muted)">${icon("image", 14)}</div>`;
+      };
+      const brandOf = (p) => String(p.brand || "").trim() || "Sin marca";
+      const sorted = [...activeProducts].sort((a, b) => {
+        const ba = brandOf(a), bb = brandOf(b);
+        if (ba === "Sin marca" && bb !== "Sin marca") return 1;
+        if (bb === "Sin marca" && ba !== "Sin marca") return -1;
+        return ba.localeCompare(bb, "es") || String(a.name || "").localeCompare(String(b.name || ""), "es", { numeric: true });
+      });
+
+      function renderButton() {
+        const p = activeProducts.find((x) => x.id === sel.value);
+        btn.innerHTML = p
+          ? `${thumb(p, 2.5)}<span style="flex:1;min-width:0"><span style="display:block;font-weight:600;white-space:normal">${esc(p.name)}</span><span class="text-xs text-muted" style="display:block">${esc(brandOf(p))}${p.sku ? ` · ${esc(p.sku)}` : ""}</span></span><span aria-hidden="true">▾</span>`
+          : `<span style="flex:1" class="text-muted">Elegir producto…</span><span aria-hidden="true">▾</span>`;
+      }
+
+      function renderList() {
+        const q = norm(search.value.trim());
+        const rows = q
+          ? sorted.filter((p) => norm(`${p.name} ${p.brand || ""} ${p.sku || ""}`).includes(q))
+          : sorted;
+        if (rows.length === 0) {
+          list.innerHTML = `<div class="text-muted text-sm" style="padding:0.9rem">Sin resultados</div>`;
+          return;
+        }
+        let lastBrand = null;
+        list.innerHTML = rows.map((p) => {
+          const b = brandOf(p);
+          const head = b !== lastBrand
+            ? `<div class="text-xs text-muted" style="position:sticky;top:0;padding:0.35rem 0.75rem;background:var(--bg-soft);font-weight:700;letter-spacing:0.04em;text-transform:uppercase;border-bottom:1px solid var(--border)">${esc(b)}</div>`
+            : "";
+          lastBrand = b;
+          const on = p.id === sel.value;
+          return `${head}<button type="button" role="option" aria-selected="${on}" data-pick="${esc(p.id)}"
+            style="width:100%;display:flex;align-items:center;gap:0.65rem;padding:0.5rem 0.75rem;border:0;border-bottom:1px solid var(--border);text-align:left;cursor:pointer;color:inherit;background:${on ? "var(--primary-tint)" : "transparent"}">
+            ${thumb(p, 2.75)}
+            <span style="flex:1;min-width:0"><span style="display:block;font-weight:${on ? 700 : 500};white-space:normal">${esc(p.name)}</span>${p.sku ? `<span class="text-xs text-muted" style="display:block">${esc(p.sku)}</span>` : ""}</span>
+            ${on ? `<span aria-hidden="true" style="color:var(--primary)">${icon("check", 16)}</span>` : ""}
+          </button>`;
+        }).join("");
+      }
+
+      function setOpen(open) {
+        panel.hidden = !open;
+        btn.setAttribute("aria-expanded", String(open));
+        if (open) {
+          search.value = "";
+          renderList();
+          list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "center" });
+        }
+      }
+
+      btn.addEventListener("click", () => setOpen(panel.hidden));
+      search.addEventListener("input", renderList);
+      list.addEventListener("click", (e) => {
+        const row = e.target.closest?.("[data-pick]");
+        if (!row) return;
+        sel.value = row.dataset.pick;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        renderButton();
+        setOpen(false);
+      });
+      renderButton();
+    })();
 
     document.querySelectorAll("[data-se-chip]").forEach((chip) => {
       chip.addEventListener("click", () => {
