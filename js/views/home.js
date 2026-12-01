@@ -1,10 +1,14 @@
 // =====================================================
 // Home view — MANNOL public landing
-// Muestra: CTA admin, botón «Forzar actualización», lista de almacenes
-// v5.49.3: se quitó la tarjeta «Tasas del día» (pedida por el negocio: esos
-// datos no aportan en el inicio). En su lugar queda solo «Forzar actualización».
-// Las tasas siguen visibles en la cabecera de cada almacén (dashboard.js,
-// getHomeRates) y su gestión en el menú ☰ (sincronizar / estado).
+// Muestra: tarjeta «Tasas del día», CTA admin, botón «Forzar actualización»,
+// lista de almacenes
+// v5.49.3: se quitó la tarjeta «Tasas del día» — RETIRADA en v5.51.0 por
+// petición del negocio: la quita fue un error de interpretación, lo que había
+// que sacar del menú ☰ eran las opciones técnicas (conectar Supabase,
+// diagnóstico, rendimiento), no las tasas.
+// v5.51.0: menú ☰ limpio para el personal: tasas, instalar, tema, pantalla
+// completa y forzar actualización. La configuración de Supabase queda en el
+// panel admin (se necesita una vez por equipo y ahí pertenece).
 // =====================================================
 
 import { getStore } from "../store.js";
@@ -12,12 +16,10 @@ import { listWarehouses, subscribeRates, syncElToqueRates, getSettings, fetchPub
 import { toast, icon, esc, showModal, brandMark, warehouseColor } from "../ui.js";
 import { APP_VERSION } from "../version.js";
 import { buildFooterLine } from "../build-info.js"; // v5.45.0: «actualizada hace X min»
-import { openDiagnosticsDialog } from "../diagnostics.js"; // v5.45.0: soporte en un toque
-import { rateAgeChip } from "../rate-age.js"; // v5.45.0: edad de la tasa
+import { rateAgeChipHtml, rateAgeMs } from "../rate-age.js"; // v5.45.0/v5.51.0: edad de la tasa
 import { getUpdateState } from "../update-banner.js"; // v5.45.0: aviso de versión nueva
-import { isSupabaseConfiguredAsync, getStoredSupabaseConfig, saveStoredSupabaseConfig, clearStoredSupabaseConfig } from "../supabase.js";
+import { isSupabaseConfiguredAsync } from "../supabase.js";
 import { canPromptInstall, promptInstall, isStandalone, isIosSafari } from "../pwa-install.js";
-import { listWebVitals, getP75Summary } from "../telemetry.js";
 
 // v5.10.0: tasas del inicio en un solo sitio
 // v5.43.0: exportada — la cabecera del almacén (dashboard.js) usa el mismo cálculo
@@ -43,6 +45,12 @@ export function renderHomeView(navigate) {
   const syncing = state._syncing;
   const user = state.currentUser;
   const supabaseConfigured = state._supabaseConfigured;
+  // v5.51.0: tarjeta «Tasas del día» — mismo cálculo y fuente que la cabecera
+  // de cada almacén (dashboard.js): real = elToque/api · manual = tasa fijada
+  const rates = getHomeRates(state);
+  const rateSrcReal = (r) => r?.source === "api" || r?.source === "eltoque";
+  const usdReal = rateSrcReal(state.rates?.["MN"]);
+  const eurReal = rateSrcReal(state.rates?.["EUR"]);
   // v5.4.0: banner de configuración descartable (persistido por dispositivo)
   const setupBannerDismissed = (() => {
     try { return localStorage.getItem("mannol_setup_banner_dismissed") === "1"; } catch { return false; }
@@ -118,12 +126,27 @@ export function renderHomeView(navigate) {
           </section>
         ` : ''}
 
-        <!-- v5.49.3: la tarjeta «Tasas del día» se quitó (pedida por el negocio:
-             esos datos no aportan nada en el inicio). En su lugar queda SOLO el
-             botón «Forzar actualización» — recarga la app con la última versión
-             publicada (limpia cachés y SW). El atributo data-force-update lo
-             atiende el listener global de update-banner.js, igual que el botón
-             del menú ☰. Las tasas siguen en el menú ☰ y en cada almacén. -->
+        <!-- v5.51.0: la tarjeta «Tasas del día» VUELVE al inicio (la retirada
+             en v5.49.3 fue un error de interpretación del pedido: lo que el
+             negocio quería fuera del menú ☰ eran las opciones de conexión y
+             diagnóstico, NO las tasas). Mismo cálculo que la cabecera de cada
+             almacén (getHomeRates) + chip de frescura y fuente real/manual. -->
+        <section class="premium-fade-in premium-fade-in-delay-2" aria-label="Tasas del día">
+          <h3 class="premium-section-title home-rates-title">Tasas del día ${rateAgeChipHtml(rateAgeMs(state.rates), { compact: true })}</h3>
+          <div class="home-rates" role="status">
+            <div class="rate-card rate-card-usd">
+              <div class="rate-card-top"><span class="rate-card-cur">USD</span><i class="whh-rate-src ${usdReal ? "is-real" : "is-manual"}">${usdReal ? "real" : "manual"}</i></div>
+              <div class="rate-value">${rates.usdInMN ? rates.usdInMN.toFixed(2) : "—"}</div>
+              <div class="rate-sub">MN por dólar</div>
+            </div>
+            <div class="rate-card rate-card-eur">
+              <div class="rate-card-top"><span class="rate-card-cur">EUR</span><i class="whh-rate-src ${eurReal ? "is-real" : "is-manual"}">${eurReal ? "real" : "manual"}</i></div>
+              <div class="rate-value">${rates.eurInMN ? rates.eurInMN.toFixed(2) : "—"}</div>
+              <div class="rate-sub">MN por euro</div>
+            </div>
+          </div>
+        </section>
+
         <section class="premium-fade-in premium-fade-in-delay-2">
           <button class="btn btn-outline btn-lg home-force-update" type="button" data-force-update>
             ${icon("refresh", 18)}
@@ -378,60 +401,20 @@ export function mountHomeView(container, navigate) {
     document.getElementById("modal-container")?.querySelector("#ih-done")?.addEventListener("click", close);
   }
 
-  // v5.40 (Etapa C): p75 LCP/INP/CLS reales de los equipos — la métrica que
-  // la auditoría pide medir antes de optimizar rendimiento.
-  function openTelemetryDialog() {
-    const close = showModal({
-      title: `${icon("activity", 16)} Rendimiento (velocidad real)`,
-      body: `<div id="tel-body" style="display:grid;gap:0.625rem"><p class="text-muted" style="margin:0;font-size:0.875rem">Leyendo muestras…</p></div>`,
-      footer: `
-        <button class="btn btn-outline" id="tel-reload" type="button">Actualizar</button>
-        <button class="btn btn-primary" id="tel-done" type="button">Cerrar</button>
-      `,
-    });
-    const container = document.getElementById("modal-container");
-    let _telSum = null;
-    const fmtValor = (m, p75) => (m === "LCP" ? `${(p75 / 1000).toFixed(2)} s` : m === "INP" ? `${Math.round(p75)} ms` : p75.toFixed(3));
-    const row = (m, meta, objetivo) => {
-      const s = _telSum[m];
-      const sinDatos = s.p75 == null;
-      const valor = sinDatos ? "sin datos" : fmtValor(m, s.p75);
-      const ok = !sinDatos && s.p75 <= ({ LCP: 2500, INP: 200, CLS: 0.1 })[m];
-      const marca = sinDatos ? "" : ok ? "✓" : "⚠";
-      return `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;border:1px solid var(--border);border-radius:var(--radius);padding:0.625rem 0.75rem">
-          <div><div style="font-weight:700;font-size:0.9375rem">${m} · p75</div><div style="font-size:0.6875rem;color:var(--text-muted)">${meta}</div></div>
-          <div style="text-align:right"><div style="font-weight:700;font-size:0.9375rem">${valor} <span aria-hidden="true">${marca}</span></div><div style="font-size:0.6875rem;color:var(--text-muted)">${objetivo}</div></div>
-        </div>`;
-    };
-    const load = async () => {
-      const body = container?.querySelector("#tel-body");
-      if (!body) return;
-      const rows = await listWebVitals(600);
-      _telSum = getP75Summary(rows);
-      const total = _telSum.LCP.n + _telSum.INP.n + _telSum.CLS.n;
-      if (total === 0) {
-        body.innerHTML = `<p class="text-muted" style="margin:0;font-size:0.875rem">Aún no hay muestras del equipo. Se acumulan solas cuando el personal usa la app con sesión iniciada: cada visita sube LCP, INP y CLS al ocultar la pantalla, y acá se ve el p75 real.</p>`;
-        return;
-      }
-      const ultima = _telSum.LCP.last || _telSum.INP.last || _telSum.CLS.last;
-      body.innerHTML = `
-        ${row("LCP", "carga: mayor elemento visible", "objetivo ≤ 2.5 s")}
-        ${row("INP", "respuesta: peor interacción", "objetivo ≤ 200 ms")}
-        ${row("CLS", "estabilidad visual", "objetivo ≤ 0.1")}
-        <p class="text-muted" style="margin:0;font-size:0.6875rem">Última muestra: ${ultima ? esc(String(ultima).slice(0, 16).replace("T", " ")) : "—"} · ${total} muestras recientes. ⚠ = supera el umbral Core Web Vitals.</p>`;
-    };
-    container?.querySelector("#tel-reload")?.addEventListener("click", load);
-    container?.querySelector("#tel-done")?.addEventListener("click", close);
-    load();
-  }
+  // v5.51.0: el diálogo de rendimiento/velocidad (openTelemetryDialog) se
+  // retiró junto con su opción del menú ☰ — herramienta de soporte, no del
+  // personal. Las muestras siguen recogiéndose (telemetry.js) para el admin.
 
   function openHomeMenu() {
     const st = store.getState();
     const canFs = !!(document.fullscreenEnabled && document.documentElement.requestFullscreen);
     // v5.40: instalar la PWA (Chromium con prompt o iOS con instrucciones)
     const canInstall = !isStandalone() && (canPromptInstall() || isIosSafari());
-    const isAdmin = st.currentUser?.role === "admin";
+    // v5.51.0 (pedido del negocio): fuera del menú ☰ las opciones técnicas que
+    // confundían al personal — la conexión de Supabase, el diagnóstico de
+    // equipo y el rendimiento. La conexión de Supabase se configura
+    // una vez por equipo (js/supabase-config.js publicado por el servidor) y
+    // el panel admin sigue teniendo lo técnico.
     const close = showModal({
       title: "Menú",
       body: `
@@ -439,11 +422,8 @@ export function mountHomeView(container, navigate) {
           <button class="drawer-item" data-menu="rates">${icon("refresh", 18)}<span style="flex:1;text-align:left">Actualizar tasas del día</span></button>
           <button class="drawer-item" data-menu="rate-status">${icon("coins", 18)}<span style="flex:1;text-align:left">Estado de las tasas</span></button>
           ${canInstall ? `<button class="drawer-item" data-menu="instalar">${icon("smartphone", 18)}<span style="flex:1;text-align:left">Instalar la app</span></button>` : ""}
-          ${isAdmin ? `<button class="drawer-item" data-menu="rendimiento">${icon("activity", 18)}<span style="flex:1;text-align:left">Rendimiento (velocidad real)</span></button>` : ""}
-          <button class="drawer-item" data-menu="conexion">${icon("key", 18)}<span style="flex:1;text-align:left">Conexión de datos (Supabase)</span></button>
           <button class="drawer-item" data-menu="theme">${st.theme === "dark" ? icon("sun", 18) : icon("moon", 18)}<span style="flex:1;text-align:left">${st.theme === "dark" ? "Tema claro" : "Tema oscuro"}</span></button>
           ${canFs ? `<button class="drawer-item" data-menu="fullscreen">${icon("smartphone", 18)}<span style="flex:1;text-align:left">${document.fullscreenElement ? "Salir de pantalla completa" : "Pantalla completa (kiosko)"}</span></button>` : ""}
-          <button class="drawer-item" data-menu="diagnostico">${icon("activity", 18)}<span style="flex:1;text-align:left">Diagnóstico de equipo (soporte)</span></button>
           <button class="drawer-item" data-force-update type="button">${icon("refresh", 18)}<span style="flex:1;text-align:left">Forzar actualización</span></button>
           ${(() => {
             const up = getUpdateState();
@@ -461,10 +441,7 @@ export function mountHomeView(container, navigate) {
         close();
         if (action === "rates") handleSyncRates();
         else if (action === "rate-status") openRateStatusDialog();
-        else if (action === "diagnostico") openDiagnosticsDialog();
         else if (action === "instalar") handleInstallClick();
-        else if (action === "rendimiento") openTelemetryDialog();
-        else if (action === "conexion") openConexionDialog();
         else if (action === "theme") {
           store.setTheme(store.getState().theme === "dark" ? "light" : "dark");
           render();
@@ -521,7 +498,8 @@ export function mountHomeView(container, navigate) {
       // v5.45.0: además del estado de publicación (48 h / 7 d), el chip de
       // frescura del ciclo automático: la tasa se publica cada 15 min —
       // más de 30 min sin novedad = el workflow probablemente falló.
-      const chipFrescura = rateAgeChip(edad, { compact: false });
+      // v5.51.0: rateAgeChipHtml (misma lógica, HTML listo)
+      const chipFrescura = rateAgeChipHtml(edad, { compact: false });
       body.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
           <span style="font-weight:700">Tasa publicada</span> ${chip(edad)}
@@ -529,7 +507,7 @@ export function mountHomeView(container, navigate) {
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>USD → MN</span><strong>${esc(String(t.usd))} MN</strong></div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>EUR → MN</span><strong>${t.eur > 0 ? `${esc(String(t.eur))} MN` : "—"}</strong></div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Publicada</span><span>${hace(edad)} atrás (${esc(new Date(t.updatedAt).toLocaleDateString("es"))})</span></div>
-        <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Ciclo automático (15 min)</span><span style="${chipFrescura.css}">${chipFrescura.label}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Ciclo automático (15 min)</span>${chipFrescura}</div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Fuente</span><span>${esc(t.source || "elToque")} · tasa.json</span></div>
         <p class="text-muted" style="margin:0;font-size:0.8125rem">Las tasas salen de elToque y se publican en <code>tasa.json</code> al lado de la app; el POS las lee con respaldo local sin conexión. Sin publicar en más de 48 h se marcan «Desactualizada» y en más de 7 días «Vencida»; más de 30 min en el ciclo automático se avisa al admin.</p>
       `;
@@ -539,64 +517,10 @@ export function mountHomeView(container, navigate) {
     container?.querySelector("#rs-done")?.addEventListener("click", () => close());
   }
 
-  // v5.39.5: la conexión Supabase vuelve a configurarse desde la app (el
-  // antiguo asistente setup.html se retiró). La config va SOLO al
-  // localStorage de este equipo; js/supabase-config.js ya no se publica en
-  // el repo (está en .gitignore) — si el servidor lo tiene, ese archivo manda.
-  function openConexionDialog() {
-    const stored = getStoredSupabaseConfig();
-    const close = showModal({
-      title: `${icon("key", 16)} Conexión de datos (Supabase)`,
-      body: `
-        <p id="cx-status" class="text-muted" style="margin:0 0 0.75rem;font-size:0.875rem">Consultando…</p>
-        <label for="cx-url" style="font-weight:600;font-size:0.875rem;display:block;margin-bottom:0.25rem">URL del proyecto</label>
-        <input class="input" id="cx-url" type="url" inputmode="url" placeholder="https://xxxx.supabase.co" value="${esc(stored?.url || "")}" autocomplete="off" style="margin-bottom:0.75rem" />
-        <label for="cx-key" style="font-weight:600;font-size:0.875rem;display:block;margin-bottom:0.25rem">Clave pública (anon / publishable)</label>
-        <input class="input" id="cx-key" type="text" placeholder="sb_publishable_… o eyJhbGc…" value="${esc(stored?.anonKey || "")}" autocomplete="off" />
-        <p class="text-muted" style="margin:0.5rem 0 0;font-size:0.8125rem">La clave pública va en el frontend por diseño de Supabase; la privada (service_role) NUNCA va aquí. Se guarda solo en este equipo — no se publica en el repositorio.</p>
-      `,
-      footer: `
-        <button class="btn btn-outline" id="cx-clear" type="button">Borrar de este equipo</button>
-        <button class="btn btn-primary" id="cx-save" type="button">Guardar y recargar</button>
-      `,
-    });
-    const container = document.getElementById("modal-container");
-    // Estado real: ¿el servidor publica un archivo de config?
-    // (ruta relativa al módulo: home.js vive en js/views/)
-    import("../supabase-config.js")
-      .then((mod) => {
-        const c = mod?.supabaseConfig;
-        const el = container?.querySelector("#cx-status");
-        if (el && c?.url) el.textContent = `Este servidor publica js/supabase-config.js conectado a ${c.url} — ese archivo tiene prioridad sobre lo guardado en el equipo.`;
-      })
-      .catch(() => {
-        const el = container?.querySelector("#cx-status");
-        if (el) el.textContent = stored
-          ? "El servidor no publica js/supabase-config.js: se usa la configuración guardada en este equipo."
-          : "El servidor no publica js/supabase-config.js y este equipo no tiene configuración guardada: la app corre en modo demo hasta que guardes una conexión.";
-      });
-
-    container?.querySelector("#cx-save")?.addEventListener("click", () => {
-      const url = (container.querySelector("#cx-url")?.value || "").trim().replace(/\/+$/, "");
-      const key = (container.querySelector("#cx-key")?.value || "").trim();
-      if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) {
-        toast("URL inválida: debe ser https://<proyecto>.supabase.co", "error");
-        return;
-      }
-      if (!key) {
-        toast("Falta la clave pública del proyecto", "error");
-        return;
-      }
-      saveStoredSupabaseConfig(url, key);
-      toast("Conexión guardada en este equipo — recargando…", "success");
-      setTimeout(() => { try { location.reload(); } catch {} }, 700);
-    });
-    container?.querySelector("#cx-clear")?.addEventListener("click", () => {
-      clearStoredSupabaseConfig();
-      toast("Configuración de este equipo borrada — recargando…", "success");
-      setTimeout(() => { try { location.reload(); } catch {} }, 700);
-    });
-  }
+  // v5.51.0: el diálogo de conexión con Supabase (openConexionDialog) se
+  // retiró junto con su opción del menú ☰ — el negocio lo pidió explícitamente.
+  // La conexión la aporta js/supabase-config.js que publica el servidor (con
+  // respaldo en el panel admin); un equipo sin conexión sigue en modo demo.
 
   async function handleSyncRates() {
     const store = getStore();

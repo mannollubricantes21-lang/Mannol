@@ -1,5 +1,30 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.51.0 — Vuelven las tasas al inicio y el menú ☰ queda limpio (se aclaró el pedido)
+
+- **Aclaración del negocio:** la retirada de la tarjeta «Tasas del día» en
+  v5.49.3 fue una mala interpretación del pedido. Lo que había que quitar era
+  del **menú ☰** las opciones técnicas, **no** las tasas.
+- **Tasas del día RESTAURADAS en el inicio** (views/home.js):
+  - Tarjetas USD y EUR en MN (mismo cálculo `getHomeRates` que la cabecera de
+    cada almacén) con sus clases originales `.rate-card-usd/.rate-card-eur`.
+  - Badge de fuente en cada tarjeta: **real** (elToque/api) o **manual**,
+    igual que en el almacén.
+  - Chip de frescura junto al título (v5.45.0): «tasa de hace X min», en
+    advertencia si pasa de 30 min.
+  - El botón «Forzar actualización» sigue debajo de las tasas.
+- **Menú ☰ limpio para el personal** — se quitaron las opciones técnicas:
+  - «Conexión de datos (Supabase)» (openConexionDialog): la conexión la aporta
+    el servidor con js/supabase-config.js; el panel admin sigue teniéndola.
+  - «Diagnóstico de equipo (soporte)» (openDiagnosticsDialog).
+  - «Rendimiento (velocidad real)» (openTelemetryDialog): las muestras de
+    LCP/INP/CLS siguen recogiéndose para el admin (telemetry.js).
+  - Quedan: Actualizar tasas · Estado de las tasas · Instalar la app · Tema ·
+    Pantalla completa · Forzar actualización.
+- **Tests:** nuevos en `tests/home-rates-menu-v551.test.js` (tarjeta de tasas
+  restaurada con su CSS, menú sin opciones técnicas, dashboard intacto).
+  609 tests en verde.
+
 ## v5.50.0 — El lector de venta lee UNA vez y pide la cantidad deseada + lectura más precisa
 
 - **Pedido del negocio:** en la venta, el escáner añadía +1 en CADA lectura
