@@ -7,6 +7,9 @@ name: Versión y hash de build
 #      y en sw.js (SW_HASH) — así sw.js cambia de bytes en CADA push aunque la
 #      versión no suba, y TODOS los navegadores detectan el service worker nuevo.
 #   3. Hace commit con el resultado (si cambió algo) y lo empuja.
+# v5.51.24: las fotos de productos que la app sube al repo (product-images/) tampoco
+# disparan el bump: antes cada foto subida subía la versión y mostraba el cartel de
+# «Nueva versión» en todos los equipos.
 # El propio commit del bot termina en "[skip ci]" para que el workflow no se
 # dispare a sí mismo en bucle. Las tasas (tasa.json) también quedan fuera.
 # Uso manual: pestaña Actions → «Versión y hash de build» → Run workflow.
@@ -18,6 +21,7 @@ on:
     branches: [main]
     paths-ignore:
       - 'tasa.json'
+      - 'product-images/**'
       - '.github/workflows/version-bump.yml'
       - '**.md'
   workflow_dispatch:
