@@ -1,11 +1,14 @@
 // =====================================================
 // Home view — MANNOL public landing
-// Muestra: tasas del día, CTA login sutil, lista de almacenes
+// Muestra: CTA admin, botón «Forzar actualización», lista de almacenes
+// v5.49.3: se quitó la tarjeta «Tasas del día» (pedida por el negocio: esos
+// datos no aportan en el inicio). En su lugar queda solo «Forzar actualización».
+// Las tasas siguen visibles en la cabecera de cada almacén (dashboard.js,
+// getHomeRates) y su gestión en el menú ☰ (sincronizar / estado).
 // =====================================================
 
 import { getStore } from "../store.js";
-import { listWarehouses, subscribeRates, syncElToqueRates, getSettings, getRateConfig, fetchPublishedTasa } from "../db.js";
-import { formatMoney, formatDate, convertAmount, formatMoneyGrouped, parseAmountInput } from "../currency.js";
+import { listWarehouses, subscribeRates, syncElToqueRates, getSettings, fetchPublishedTasa } from "../db.js";
 import { toast, icon, esc, showModal, brandMark, warehouseColor } from "../ui.js";
 import { APP_VERSION } from "../version.js";
 import { buildFooterLine } from "../build-info.js"; // v5.45.0: «actualizada hace X min»
@@ -13,12 +16,13 @@ import { openDiagnosticsDialog } from "../diagnostics.js"; // v5.45.0: soporte e
 import { rateAgeChip } from "../rate-age.js"; // v5.45.0: edad de la tasa
 import { getUpdateState } from "../update-banner.js"; // v5.45.0: aviso de versión nueva
 import { isSupabaseConfiguredAsync, getStoredSupabaseConfig, saveStoredSupabaseConfig, clearStoredSupabaseConfig } from "../supabase.js";
-import { formatDataAge } from "../data-freshness.js";
 import { canPromptInstall, promptInstall, isStandalone, isIosSafari } from "../pwa-install.js";
 import { listWebVitals, getP75Summary } from "../telemetry.js";
 
-// v5.10.0: tasas del inicio en un solo sitio (vista + conversor)
+// v5.10.0: tasas del inicio en un solo sitio
 // v5.43.0: exportada — la cabecera del almacén (dashboard.js) usa el mismo cálculo
+// v5.49.3: la vista de inicio ya no pinta las tasas (tarjeta retirada), pero el
+// cálculo queda aquí porque lo comparten el dashboard y el menú de inicio.
 export function getHomeRates(state) {
   const mnRate = state.rates["MN"];
   const eurRate = state.rates["EUR"];
@@ -34,10 +38,6 @@ export function getHomeRates(state) {
 export function renderHomeView(navigate) {
   const store = getStore();
   const state = store.getState();
-  const settings = state.settings;
-  const ratesMap = state.rates;
-  const mnRate = ratesMap["MN"];
-  const eurRate = ratesMap["EUR"];
   const warehouses = state._warehouses || [];
   const isOnline = navigator.onLine;
   const syncing = state._syncing;
@@ -47,37 +47,6 @@ export function renderHomeView(navigate) {
   const setupBannerDismissed = (() => {
     try { return localStorage.getItem("mannol_setup_banner_dismissed") === "1"; } catch { return false; }
   })();
-
-  // Tasas en formato MANNOL: USD = X MN, EUR = Y MN
-  // Si no hay rates cargados (modo demo sin sync, o Supabase vacío),
-  // usamos defaults razonables en lugar de NaN.
-  const { usdInMN, eurInMN } = getHomeRates(state);
-  const usdSource = mnRate?.source || "manual";
-  const eurSource = eurRate?.source || "manual";
-  // v5.39.6 (captura del usuario): frescura visible en la tarjeta y hint
-  // accionable cuando la tasa no es real — el «Sin tasa real» seco no decía
-  // qué hacer para arreglarlo.
-  const edadReal = (r) => (
-    r && (r.source === "api" || r.source === "eltoque")
-      ? formatDataAge(Date.now() - (typeof r.updatedAt === "number" ? r.updatedAt : Date.parse(r.updatedAt) || Date.now()))
-      : ""
-  );
-  const usdEdad = edadReal(mnRate);
-  const eurEdad = edadReal(eurRate);
-  const usdSub = usdInMN
-    ? `1 USD = ${usdInMN.toFixed(0)} MN${usdEdad ? ` · hace ${usdEdad}` : ""}`
-    : "Sin tasa real";
-  const eurSub = eurInMN
-    ? `1 EUR = ${eurInMN.toFixed(0)} MN${eurEdad ? ` · hace ${eurEdad}` : ""}`
-    : "Sin tasa real";
-  const hintSinTasa = "Publica tasa.json (secreto ELTOQUE_API_KEY en GitHub) o fija la tasa en Admin → Tasas";
-  // v5.28.0: el margen real sale de Admin → Tasas (fijo en MN, p. ej. +10, o %)
-  const rm = state._rateMarkup;
-  // v5.39.0: el margen sobre la tasa oficial solo lo ve el admin
-  const isAdminUser = state.currentUser?.role === "admin";
-  const markupText = isAdminUser && rm && Number(rm.markupUsd) > 0
-    ? (rm.markupMode === "FIXED" ? `+${Number(rm.markupUsd)} MN por USD` : `+${Number(rm.markupUsd)}%`)
-    : "";
 
   return `
     <div class="mobile-shell">
@@ -149,40 +118,17 @@ export function renderHomeView(navigate) {
           </section>
         ` : ''}
 
-        <!-- ===== Tasas del día ===== -->
+        <!-- v5.49.3: la tarjeta «Tasas del día» se quitó (pedida por el negocio:
+             esos datos no aportan nada en el inicio). En su lugar queda SOLO el
+             botón «Forzar actualización» — recarga la app con la última versión
+             publicada (limpia cachés y SW). El atributo data-force-update lo
+             atiende el listener global de update-banner.js, igual que el botón
+             del menú ☰. Las tasas siguen en el menú ☰ y en cada almacén. -->
         <section class="premium-fade-in premium-fade-in-delay-2">
-          <div class="premium-section-header">
-            <h3 class="premium-section-title">Tasas del día</h3>
-            <div class="rates-header-right">
-              <button type="button" class="rates-convert-btn" data-action="open-converter">${icon("calculator", 14)} Convertir</button>
-              <span class="premium-source-badge ${usdSource === 'api' ? 'api' : 'manual'}">
-                <span class="dot"></span>
-                ${usdSource === 'api' ? 'elToque' : 'Manual'}
-              </span>
-            </div>
-          </div>
-          <div class="premium-rates">
-            <!-- v5.39.4 (2.5.3): sin aria-label — el nombre accesible es el propio
-                 contenido dinámico ("USD 455 MN 1 USD = 455 MN"), que siempre
-                 coincide con lo visible aunque cambie la tasa -->
-            <div class="premium-rate-tile premium-rate-tile-usd" role="button" tabindex="0" data-convert="USD" ${usdInMN ? "" : `title="${hintSinTasa}"`}>
-              <div class="premium-rate-tile-currency">${icon("dollar", 14)} USD</div>
-              <div class="premium-rate-tile-value">
-                ${usdInMN ? usdInMN.toFixed(0) : "—"}<span style="font-size:0.6875rem;color:var(--text-muted);font-weight:600;margin-left:0.25rem">MN</span>
-              </div>
-              <div class="premium-rate-tile-sub">${usdSub}</div>
-            </div>
-            <div class="premium-rate-tile premium-rate-tile-eur" role="button" tabindex="0" data-convert="EUR" ${eurInMN ? "" : `title="${hintSinTasa}"`}>
-              <div class="premium-rate-tile-currency">${icon("euro", 14)} EUR</div>
-              <div class="premium-rate-tile-value">
-                ${eurInMN ? eurInMN.toFixed(0) : "—"}<span style="font-size:0.6875rem;color:var(--text-muted);font-weight:600;margin-left:0.25rem">MN</span>
-              </div>
-              <div class="premium-rate-tile-sub">${eurSub}</div>
-            </div>
-          </div>
-          ${markupText ? `
-            <p class="rates-footnote">${icon("trendingUp", 12)} Incluye <strong>${markupText}</strong> sobre la tasa oficial</p>
-          ` : ''}
+          <button class="btn btn-outline btn-lg home-force-update" type="button" data-force-update>
+            ${icon("refresh", 18)}
+            <span>Forzar actualización</span>
+          </button>
         </section>
 
         <!-- ===== Almacenes ===== -->
@@ -263,11 +209,8 @@ export function mountHomeView(container, navigate) {
     render();
   });
 
-  getRateConfig().then((cfg) => {
-    if (!mounted || !cfg) return;
-    store.setState({ _rateMarkup: { markupMode: cfg.markupMode, markupUsd: cfg.markupUsd } });
-    render();
-  }).catch(() => {});
+  // v5.49.3: se quitó getRateConfig()/_rateMarkup — solo alimentaba la nota de
+  // margen de la tarjeta «Tasas del día» retirada (ningún otro módulo lo leía).
 
   settingsPromise = getSettings().then((s) => {
     if (!mounted) return;
@@ -382,16 +325,8 @@ export function mountHomeView(container, navigate) {
     });
 
     // Menú ☰ (v5.8: antes disparaba un evento "open-drawer" que nadie escuchaba)
-    // v5.10.0: conversor de monedas (botón "Convertir" o tocar una tasa)
-    const convBtn = container.querySelector('[data-action="open-converter"]');
-    if (convBtn) convBtn.addEventListener("click", () => openConverter());
-    container.querySelectorAll("[data-convert]").forEach((tile) => {
-      tile.addEventListener("click", () => openConverter(tile.dataset.convert));
-      tile.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openConverter(tile.dataset.convert); }
-      });
-    });
-
+    // v5.49.3: el conversor y sus atajos de tasas se retiraron junto con la
+    // tarjeta «Tasas del día» (openConverter eliminado).
     const drawerBtn = container.querySelector('[data-action="open-drawer"]');
     if (drawerBtn) {
       drawerBtn.addEventListener("click", openHomeMenu);
@@ -407,66 +342,10 @@ export function mountHomeView(container, navigate) {
     });
   }
 
-  // v5.8 (móvil): menú del inicio como hoja inferior
-  // v5.10.0: conversor USD / EUR / MN con las tasas del día (las mismas de las tarjetas)
-  function openConverter(initialFrom) {
-    const rates = getHomeRates(store.getState());
-    if (!rates.usdInMN || !rates.eurInMN) { toast("Aún no hay una tasa real de elTOQUE. Avisa al admin.", "error", 4000); return; }
-    const QUICK = { USD: [5, 10, 20, 50, 100], EUR: [5, 10, 20, 50, 100], MN: [500, 1000, 5000, 10000, 20000] };
-    let from = initialFrom;
-    if (!from) { try { from = localStorage.getItem("mannol_conv_from") || "USD"; } catch { from = "USD"; } }
-    if (!QUICK[from]) from = "USD";
-    showModal({
-      title: `${icon("calculator", 18)} Conversor de monedas`,
-      body: `
-        <div class="converter">
-          <div class="tabs-list" style="grid-template-columns:repeat(3,1fr);margin:0" role="group" aria-label="Moneda del monto">
-            ${["USD", "EUR", "MN"].map((c) => `<button type="button" class="tabs-trigger" data-conv-from="${c}" aria-pressed="false">${c}</button>`).join("")}
-          </div>
-          <div class="converter-amount">
-            <input class="input" id="conv-amount" type="text" inputmode="decimal" placeholder="0" autocomplete="off" aria-label="Monto a convertir" />
-            <span class="converter-amount-cur" id="conv-cur" aria-hidden="true"></span>
-          </div>
-          <div class="converter-quick" id="conv-quick"></div>
-          <div class="converter-results" id="conv-results" aria-live="polite"></div>
-          <p class="converter-note">1 USD = ${+rates.usdInMN.toFixed(2)} MN · 1 EUR = ${+rates.eurInMN.toFixed(2)} MN${rates.markupPct > 0 && store.getState().currentUser?.role === "admin" ? ` · incluye margen +${rates.markupPct}%` : ""}</p>
-        </div>
-      `,
-    });
-    const overlay = document.querySelector("#modal-container .modal-overlay:last-child");
-    if (!overlay) return;
-    const input = overlay.querySelector("#conv-amount");
-    const update = () => {
-      const n = parseAmountInput(input.value);
-      overlay.querySelectorAll("[data-conv-from]").forEach((b) => {
-        const on = b.dataset.convFrom === from;
-        b.classList.toggle("active", on);
-        b.setAttribute("aria-pressed", String(on));
-      });
-      overlay.querySelector("#conv-cur").textContent = from;
-      overlay.querySelector("#conv-quick").innerHTML = QUICK[from]
-        .map((v) => `<button type="button" class="btn btn-outline btn-sm" data-conv-quick="${v}">${v.toLocaleString("en-US")}</button>`).join("");
-      overlay.querySelector("#conv-results").innerHTML = ["USD", "EUR", "MN"].filter((c) => c !== from).map((c) => `
-        <div class="converter-result">
-          <span class="converter-result-label">${c === "MN" ? "Pesos (MN)" : c}</span>
-          <span class="converter-result-value">${formatMoneyGrouped(convertAmount(n, from, c, rates), c)}</span>
-        </div>`).join("");
-    };
-    overlay.addEventListener("click", (e) => {
-      const fromBtn = e.target.closest("[data-conv-from]");
-      if (fromBtn) {
-        from = fromBtn.dataset.convFrom;
-        try { localStorage.setItem("mannol_conv_from", from); } catch {}
-        update();
-        return;
-      }
-      const quick = e.target.closest("[data-conv-quick]");
-      if (quick) { input.value = quick.dataset.convQuick; update(); }
-    });
-    input.addEventListener("input", update);
-    update();
-    setTimeout(() => { try { input.focus({ preventScroll: true }); } catch {} }, 90);
-  }
+  // v5.49.3: openConverter (conversor USD/EUR/MN) se retiró — solo se abría
+  // desde la tarjeta «Tasas del día» que el negocio pidió quitar del inicio.
+  // Las tasas y su margen siguen consultables en ☰ → «Estado de las tasas»
+  // y se ven en la cabecera de cada almacén (dashboard.js).
 
   // v5.40: botón «Instalar la app» del menú — prompt nativo en Chromium,
   // instrucciones manuales en iOS (no dispara beforeinstallprompt).

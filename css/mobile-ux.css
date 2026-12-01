@@ -702,6 +702,17 @@
 /* --- Escáner a pantalla completa --- */
 html.scanner-open, html.scanner-open body { overflow: hidden; }
 .scanner-overlay { position: fixed; inset: 0; z-index: 3000; background: #000; color: #fff; display: flex; flex-direction: column; }
+/* v5.49.3: .scanner-overlay es ahora un <dialog> nativo (vive en la top layer,
+   así SIEMPRE queda encima de los modales — antes el formulario de producto lo
+   tapaba y el lector «se quedaba al fondo»). Sin este reset del estilo UA, el
+   dialog sale centrado con borde y margen (margin:auto + inset:0 encoge la
+   caja). Mismo patrón que dialog.modal-overlay en styles.css. */
+dialog.scanner-overlay {
+  margin: 0; border: 0; padding: 0;
+  max-width: none; max-height: none;
+  width: 100%; height: 100%;
+}
+dialog.scanner-overlay::backdrop { background: #000; }
 .scanner-stage { position: relative; flex: 1; overflow: hidden; }
 .scanner-video { width: 100%; height: 100%; object-fit: cover; display: block; background: #000; }
 .scanner-top {
@@ -2834,6 +2845,28 @@ html[data-font-scale] body { font-size: 1rem; }
 .sp-actions.has-scan .sp-catalog-btn > span:first-child { flex-direction: column; gap: 0.25rem; }
 .sp-actions.has-scan .sp-catalog-n { font-size: 0.75rem; padding: 0.0625rem 0.5rem; }
 .sp-scan-btn svg { width: 1.625rem; height: 1.625rem; }
+
+/* v5.50.0: diálogo «¿Cuántas unidades?» tras la lectura del escáner de venta.
+   Botones grandes y un input de número grande: se usa con una mano, de prisa. */
+.sale-qty { display: flex; flex-direction: column; gap: 0.75rem; }
+.sale-qty-product {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem;
+  margin: 0; font-weight: 700; font-size: 1.0625rem;
+}
+.sale-qty-product strong { color: var(--primary); white-space: nowrap; }
+.sale-qty-stock { margin: -0.25rem 0 0; font-size: 0.8125rem; color: var(--text-muted); }
+.sale-qty-stepper { display: flex; align-items: center; justify-content: center; gap: 0.75rem; }
+.sale-qty-btn { min-width: 3.25rem; min-height: 3.25rem; padding: 0 0.75rem; }
+.sale-qty-input {
+  width: 5.5rem; height: 3.25rem; text-align: center;
+  font-size: 1.5rem; font-weight: 800; padding: 0 0.5rem;
+  border: 2px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-elevated); color: var(--text);
+}
+.sale-qty-input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.sale-qty-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
+.sale-qty-total { margin: 0; text-align: center; font-weight: 600; color: var(--text-soft); min-height: 1.25rem; }
+.sale-qty-add { width: 100%; }
 
 /* ============================================================
    v5.27.0 (5) — Admin en el teléfono

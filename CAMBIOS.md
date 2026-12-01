@@ -1,5 +1,74 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.50.0 — El lector de venta lee UNA vez y pide la cantidad deseada + lectura más precisa
+
+- **Pedido del negocio:** en la venta, el escáner añadía +1 en CADA lectura
+  (`continuous: true`) — un código leído dos veces, o el mismo producto un
+  momento de más delante de la cámara, metía unidades de más sin que se notara.
+- **Ahora:** el lector de venta lee UNA SOLA VEZ, cierra la cámara y abre el
+  diálogo «¿Cuántas unidades?» (`openSaleQtyDialog` en views/sales.js):
+  - Stepper grande −/+ y número grande en el centro (se usa con una mano).
+  - Botones rápidos 1 · 2 · 3 · 5 · 10 · 12 (`saleQtyChips`): solo los que
+    caben en el stock.
+  - Total en vivo y tope duro en el stock disponible, descontando lo que ya
+    está en la venta («Disponible: 4 · ya en la venta: 10»).
+  - Confirmar agrega N de una vez con vibración y aviso «N × Producto
+    agregados». Escanear el mismo producto de nuevo reabre el diálogo con el
+    stock restante. Escanear sigue disponible tantas veces como se quiera:
+    una lectura = un diálogo de cantidad.
+- **addProduct (v5.50.0):** acepta `qty` (por defecto 1 — todas las llamadas
+  anteriores quedan igual). El tope de stock ahora es
+  `(en venta) + qty > stock` ⇒ rechaza; antes solo frenaba de a 1.
+- **Calidad de lectura (js/barcode-scanner.js):**
+  - Cámara a **1080p** (antes 720p, `ideal` — nunca falla si la cámara no da
+    más): códigos más nítidos y lectura a más distancia.
+  - **Foco continuo** donde el navegador lo ofrece (Android/Chrome): algunas
+    cámaras arrancan con foco único y el código se ve borroso.
+  - ZXing: **reintento con la imagen invertida** — códigos claros sobre fondo
+    oscuro (etiquetas negras de aceites) ahora salen a la primera; y el tope
+    de escala sube de 800 a 1000 px para llegar con más detalle al decodificador.
+- **Tests:** nuevos en `tests/sale-scanner-qty-v550.test.js` (clamp del número,
+  chips según stock, lectura única, tope de stock con qty>1, mejoras de cámara).
+  604 tests en verde. `findProductByCode` sigue en js/sales-stats.js, junto a
+  los nuevos helpers puros `clampSaleQty` y `saleQtyChips`.
+
+## v5.49.3 — El lector de códigos ya se puede usar en «Nuevo / Editar producto» + inicio sin tarjeta de tasas
+
+- **Bug del escáner (reportado por el negocio):** al abrir el lector desde el
+  formulario de producto se quedaba por DETRÁS del formulario y no dejaba usarlo.
+  Motivo real: desde v5.39.4 los modales de la app son `<dialog>` nativos abiertos
+  con `showModal()`, que viven en la «top layer» del navegador — un plano que está
+  POR ENCIMA de cualquier z-index. El escáner seguía siendo un `<div>` con
+  `z-index: 3000`: ningún z-index puede ganarle a la top layer, así que el
+  formulario siempre lo tapaba. El mismo bug afectaba al escáner del catálogo de
+  venta (se abre dentro de un modal); el de Almacén funcionaba por suerte porque
+  no está dentro de un modal.
+- **Arreglo:** el escáner (`js/barcode-scanner.js`) es ahora también un
+  `<dialog>` nativo y se muestra con `showModal()` — entra en la misma top layer,
+  y la última que se abre siempre queda delante del modal que lo llamó (producto,
+  catálogo de venta…). Navegadores viejos sin `showModal()` y jsdom (tests) usan
+  el mismo fallback con atributo `open` que ya tenía `ui.js`. Escape cierra solo
+  el escáner: keydown (como antes) + evento `cancel` del dialog + `close` por si
+  el navegador lo cierra nativamente (en los tres casos la cámara se apaga y se
+  limpia una sola vez).
+- **CSS:** `dialog.scanner-overlay` resetea el estilo UA del dialog
+  (`margin/border/padding/max-width/max-height`) y `::backdrop` en negro — sin el
+  reset, el `margin: auto` del UA junto con `inset: 0` encogía la caja y el video
+  no habría ocupado la pantalla. Mismo patrón que `dialog.modal-overlay`.
+- **Inicio:** se quitó la tarjeta «Tasas del día» (pedida por el negocio: esos
+  datos no aportan en el inicio). En su lugar queda SOLO el botón
+  «Forzar actualización», que recarga la app con la última versión publicada
+  (limpia cachés y SW; mismo `data-force-update` que el botón del menú ☰).
+  Las tasas no desaparecen del negocio: se ven en la cabecera de cada almacén
+  (dashboard) y se sincronizan/consultan desde el menú ☰ («Actualizar tasas del
+  día», «Estado de las tasas»).
+- **Conversor retirado:** el conversor USD/EUR/MN solo se abría desde esa
+  tarjeta (botón «Convertir» o tocando una tasa), así que se retiró con ella
+  (`openConverter` y su cableado, más `getRateConfig()/_rateMarkup` que solo
+  alimentaban la nota de margen visible para admin en la tarjeta).
+- **Tests:** `product-dialog.test.js` ya mockeaba el escáner (sin cambios);
+  versión sincronizada en los 4 sitios con `scripts/bump-version.mjs 5.49.3`.
+
 ## v5.49.2 — Corrección: «Reiniciar datos» fallaba en tablas uuid
 
 - **Bug:** el borrado usaba `.delete().neq("id", null)`. PostgREST lo envía como

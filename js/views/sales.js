@@ -12,7 +12,7 @@ import { formatMoney, generateSaleId, generateSaleCode, CURRENCIES, CURRENCY_LAB
 import { enqueueSale, generateClientRef, requestSync, getPendingCount, getPendingSales, discardQueuedSale } from "../offline-sync.js";
 import { isSupabaseConfiguredAsync } from "../supabase.js";
 import { toast, actionToast, icon, showModal, closeModal, esc, confirmDialog } from "../ui.js";
-import { computeTopSellers, findProductByCode } from "../sales-stats.js";
+import { computeTopSellers, findProductByCode, clampSaleQty, saleQtyChips } from "../sales-stats.js";
 import { openScanner, canUseCamera } from "../barcode-scanner.js";
 import { buildCatalogFacets, filterCatalog, NO_CATEGORY, sortOutOfStockLast } from "../catalog-facets.js";
 import { roundCents, rateUSD, usdToNative, summarizeMultiPayment, billPresetsFor, normalizePaymentPreference, applyMnSurcharge, mixRestInMN, normalizeMixSurcharges } from "../payment-utils.js";
@@ -1582,22 +1582,104 @@ export function mountSalesView(container, navigate) {
     `;
   }
 
-  // v5.10.0: escanear códigos de barras y añadir a la venta (sigue abierto para varios)
+  // v5.10.0: escanear códigos de barras para la venta
+  // v5.50.0: lee UNA SOLA VEZ y cierra la cámara — después pide la cantidad
+  // deseada (openSaleQtyDialog). Antes seguía escaneando tras cada lectura y
+  // añadía +1 cada vez: una doble lectura accidental metía unidades de más.
   function openSaleScanner() {
+    let read = null; // producto leído, esperando la cantidad
     openScanner({
-      title: "Escanear productos",
-      hint: "Apunta al código de barras del producto",
-      continuous: true,
+      title: "Escanear producto",
+      hint: "Apunta al código del producto",
+      continuous: false, // lee una vez; la cantidad se pide aparte
       onCode: (code) => {
         const p = findProductByCode(products, code);
         if (!p) return { ok: false, message: `El código ${code} no está asignado a ningún producto` };
-        const ok = addProduct(p.id, { silent: true });
-        const qty = cart.find((i) => i.productId === p.id)?.quantity || 0;
-        return ok
-          ? { ok: true, message: `+1 ${shortProductName(p)} · ${qty} en la venta` }
-          : { ok: false, message: `Sin stock suficiente: ${shortProductName(p)}` };
+        read = p;
+        return { ok: true, message: `${shortProductName(p)} — elige la cantidad` };
+      },
+      // onClose corre con la cámara ya apagada (sea por lectura lograda o por
+      // Escape tras leer): si hay producto leído, abrir el diálogo de cantidad.
+      onClose: () => {
+        if (read) {
+          const p = read;
+          read = null;
+          openSaleQtyDialog(p);
+        }
       },
     });
+  }
+
+  // v5.50.0: diálogo de cantidad después de la lectura — fácil de usar y sin
+  // sorpresas: stepper grande, botones rápidos y tope en el stock disponible
+  // (descontando lo que ya está en la venta).
+  function openSaleQtyDialog(p) {
+    const inCart = cart.find((i) => i.productId === p.id)?.quantity || 0;
+    const max = Math.max(0, getStockQty(p.id) - inCart);
+    if (max < 1) {
+      toast(`Sin stock disponible: ${shortProductName(p)}`, "warning");
+      return;
+    }
+    const close = showModal({
+      title: `${icon("scan", 18)} ¿Cuántas unidades?`,
+      body: `
+        <div class="sale-qty">
+          <p class="sale-qty-product">${esc(shortProductName(p))}<strong>${formatMoney(p.salePrice, "USD")}</strong></p>
+          <p class="sale-qty-stock">Disponible: ${max}${inCart ? ` · ya en la venta: ${inCart}` : ""}</p>
+          <div class="sale-qty-stepper" role="group" aria-label="Cantidad a agregar">
+            <button type="button" class="btn btn-outline sale-qty-btn" data-sq-dec aria-label="Menos una unidad">${icon("minus", 20)}</button>
+            <input class="sale-qty-input" id="sale-qty-input" type="text" inputmode="numeric" value="1" autocomplete="off" aria-label="Cantidad a agregar" />
+            <button type="button" class="btn btn-primary sale-qty-btn" data-sq-inc aria-label="Más una unidad">${icon("plus", 20)}</button>
+          </div>
+          <div class="sale-qty-chips" role="group" aria-label="Cantidades rápidas">
+            ${saleQtyChips(max).map((n) => `<button type="button" class="btn btn-outline btn-sm" data-sq-chip="${n}">${n}</button>`).join("")}
+          </div>
+          <p class="sale-qty-total" id="sale-qty-total" aria-live="polite"></p>
+          <button type="button" class="btn btn-primary btn-lg sale-qty-add" data-sq-add>${icon("check", 18)} Agregar a la venta</button>
+        </div>
+      `,
+    });
+    const overlay = document.querySelector("#modal-container .modal-overlay:last-child");
+    if (!overlay) return;
+    const input = overlay.querySelector("#sale-qty-input");
+    const totalEl = overlay.querySelector("#sale-qty-total");
+    let qty = 1;
+
+    const setQty = (n) => {
+      const clamped = clampSaleQty(n, max);
+      if (Number.isFinite(clamped)) qty = clamped; // letras/inválido: queda el valor anterior
+      input.value = String(qty);
+      totalEl.textContent = `Total: ${formatMoney(qty * p.salePrice, "USD")}`;
+    };
+    setQty(1);
+
+    // Toque en los botones grandes: re-renderizar el modal no — solo el número
+    overlay.querySelector("[data-sq-dec]")?.addEventListener("click", () => setQty(qty - 1));
+    overlay.querySelector("[data-sq-inc]")?.addEventListener("click", () => setQty(qty + 1));
+    overlay.querySelectorAll("[data-sq-chip]").forEach((chip) => {
+      chip.addEventListener("click", () => setQty(chip.dataset.sqChip));
+    });
+    input.addEventListener("input", () => {
+      // mientras escribe, no pisar lo tecleado; el tope se aplica al confirmar
+      const n = clampSaleQty(input.value, max);
+      if (Number.isFinite(n)) qty = n;
+      totalEl.textContent = Number.isFinite(n) ? `Total: ${formatMoney(qty * p.salePrice, "USD")}` : "";
+    });
+    overlay.querySelector("[data-sq-add]")?.addEventListener("click", () => {
+      const n = clampSaleQty(input.value, max);
+      if (!Number.isFinite(n)) {
+        setQty(qty); // texto raro: repinta el último valor válido
+        return;
+      }
+      if (addProduct(p.id, { silent: true, quiet: true, qty: n }) === false) {
+        toast(`Sin stock suficiente para ${n} × ${shortProductName(p)}`, "warning");
+        return;
+      }
+      close();
+      try { navigator.vibrate?.(30); } catch {}
+      toast(`${n} × ${shortProductName(p)} agregado${n === 1 ? "" : "s"} a la venta`, "success");
+    });
+    setTimeout(() => { try { input.focus({ preventScroll: true }); input.select?.(); } catch {} }, 90);
   }
 
   // v5.4.0: productos que coinciden con la búsqueda rápida (máx 6)
@@ -1615,17 +1697,19 @@ export function mountSalesView(container, navigate) {
 
   // v5.10.0: devuelve true si añadió; también frena productos agotados que aún
   // no estaban en la venta (antes se añadían con stock 0). `silent`: sin toast.
-  function addProduct(productId, { silent = false, quiet = false } = {}) {
+  // v5.50.0: acepta `qty` (el diálogo del escáner agrega N de una vez). Con
+  // qty=1 (por defecto) el comportamiento es idéntico al de siempre.
+  function addProduct(productId, { silent = false, quiet = false, qty = 1 } = {}) {
     const p = products.find((x) => x.id === productId);
-    if (!p) return false;
+    if (!p || !(Number(qty) >= 1)) return false;
     const stockQty = getStockQty(productId);
     const existing = cart.find((i) => i.productId === productId);
-    if ((existing ? existing.quantity : 0) >= stockQty) {
+    if ((existing ? existing.quantity : 0) + qty > stockQty) {
       if (!silent) toast("Sin stock suficiente", "warning");
       return false;
     }
     if (existing) {
-      existing.quantity++;
+      existing.quantity += qty;
       existing.subtotal = existing.quantity * existing.unitPrice;
     } else {
       cart.push({
@@ -1633,8 +1717,8 @@ export function mountSalesView(container, navigate) {
         name: p.name,
         brand: p.brand,
         unitPrice: p.salePrice,
-        quantity: 1,
-        subtotal: p.salePrice,
+        quantity: qty,
+        subtotal: qty * p.salePrice,
         gestorCommission: p.gestorCommission ?? p.commission ?? 0,
         gestorCommissionCurrency: p.gestorCommissionCurrency ?? p.commissionCurrency ?? "USD",
         vendorCommission: p.vendorCommission ?? 0,

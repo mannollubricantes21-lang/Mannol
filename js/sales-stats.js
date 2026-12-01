@@ -385,6 +385,39 @@ export function findProductByCode(products, code) {
 }
 
 // =====================================================
+// v5.50.0 — Cantidad del escáner de venta (puro, testeado)
+// =====================================================
+// El lector de venta ahora lee UNA sola vez y pide la cantidad deseada (antes
+// añadía +1 por cada lectura: una doble lectura accidental metía productos de
+// más). Estas dos piezas puras alimentan ese diálogo en views/sales.js.
+
+/**
+ * Cantidad válida a partir de lo escrito por el usuario: entero entre 1 y max
+ * (sin pasar el stock). "": 1. Letras/coma: NaN → el diálogo repinta el valor
+ * anterior. Tope duro 999 para evitar un despiste con el teclado.
+ * @param {string|number} value  lo que escribió el usuario
+ * @param {number} max           unidades disponibles para este producto
+ * @returns {number} 1..max, o NaN si no es un número
+ */
+export function clampSaleQty(value, max) {
+  const n = Math.trunc(Number(String(value ?? "").replace(",", ".")));
+  if (!Number.isFinite(n)) return NaN;
+  const cap = Math.min(Math.max(Math.trunc(max) || 0, 0), 999);
+  return Math.min(Math.max(n, 1), Math.max(cap, 1));
+}
+
+/**
+ * Botones de cantidad rápida (1, 2, 3, 5, 10, 12): solo los que caben en el
+ * stock disponible. Con stock 1..2 salen pocos pero nunca falta el «1».
+ * @param {number} max  unidades disponibles para este producto
+ * @returns {number[]}
+ */
+export function saleQtyChips(max) {
+  const cap = Math.max(Math.trunc(max) || 0, 0);
+  return [1, 2, 3, 5, 10, 12].filter((n) => n <= cap);
+}
+
+// =====================================================
 // v5.21.0 — Pedido sugerido (puro, testeado)
 // =====================================================
 /**

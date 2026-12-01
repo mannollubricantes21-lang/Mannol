@@ -1,5 +1,11 @@
 // =====================================================
 // MANNOL POS — Escáner de códigos de barras con la cámara (v5.10.0)
+// v5.49.3: es un <dialog> nativo mostrado con showModal() — los modales de la
+// app (ui.js showModal) viven en la «top layer» del navegador, POR ENCIMA de
+// cualquier z-index, así que un <div> nunca podía quedar delante y el lector
+// «se quedaba al fondo» al abrirlo desde el formulario de producto (y desde el
+// catálogo de venta). Con dialog + showModal() entra en la misma top layer:
+// la última que se abre siempre queda encima del modal que lo llamó.
 // =====================================================
 // Motores, en este orden:
 //   1) Lector nativo del teléfono (BarcodeDetector — Chrome en Android):
@@ -14,8 +20,14 @@
 //     title: "Escanear productos",
 //     continuous: true,                 // seguir escaneando tras cada lectura
 //     onCode: (code) => ({ ok: true, message: "+1 Energy 5W-30" }),
+//     onClose: () => {},                // se llama al cerrar (leído o no)
 //   });
 //   onCode puede devolver { ok:false, message } para avisar (no cierra).
+//   Sin `continuous` (modo actual en venta, stock y producto): lee UNA vez,
+//   muestra el resultado 350 ms y cierra la cámara solo.
+//   v5.50.0: la venta dejó el modo continuo — lee una vez y pide la cantidad
+//   deseada (openSaleQtyDialog en views/sales.js); así una doble lectura
+//   accidental ya no mete productos de más en el carrito.
 // =====================================================
 import { icon, esc } from "./ui.js";
 
@@ -98,7 +110,10 @@ async function createEngine() {
       const ch = crop ? Math.round(vh * 0.6) : vh;
       const sx = Math.round((vw - cw) / 2);
       const sy = Math.round((vh - ch) / 2);
-      const scale = Math.min(1, 800 / cw);
+      // v5.50.0: tope de escala 800 → 1000px. Con la cámara a 1080p llega más
+      // detalle al decodificador (códigos pequeños o a distancia) sin costar
+      // apenas más CPU a ~9 fotogramas por segundo.
+      const scale = Math.min(1, 1000 / cw);
       canvas.width = Math.max(1, Math.round(cw * scale));
       canvas.height = Math.max(1, Math.round(ch * scale));
       ctx.drawImage(video, sx, sy, cw, ch, 0, 0, canvas.width, canvas.height);
@@ -107,12 +122,24 @@ async function createEngine() {
       for (let i = 0, j = 0; j < lum.length; i += 4, j++) {
         lum[j] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8; // luminancia
       }
-      try {
-        const bitmap = new ZX.BinaryBitmap(new ZX.HybridBinarizer(new ZX.RGBLuminanceSource(lum, width, height)));
+      const decode = (arr) => {
+        const bitmap = new ZX.BinaryBitmap(new ZX.HybridBinarizer(new ZX.RGBLuminanceSource(arr, width, height)));
         const r = reader.decodeWithState(bitmap);
         return { text: r.getText(), format: String(F[r.getBarcodeFormat()] || "").toLowerCase() };
+      };
+      try {
+        return decode(lum);
       } catch {
-        return null; // nada legible en este fotograma → seguir
+        // v5.50.0: reintento con la imagen INVERTIDA — los códigos claros sobre
+        // fondo oscuro (etiquetas negras de aceites, códigos grabados) fallan en
+        // la pasada normal y así salen a la primera. El lector nativo de Android
+        // ya maneja estos casos; es el respaldo ZXing quien lo necesitaba.
+        try {
+          for (let j = 0; j < lum.length; j++) lum[j] = 255 - lum[j];
+          return decode(lum);
+        } catch {
+          return null; // nada legible en este fotograma → seguir
+        }
       }
     },
   };
@@ -148,10 +175,10 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
     if (AC) audio = new AC();
   } catch {}
 
-  const overlay = document.createElement("div");
+  // v5.49.3: <dialog> nativo (antes <div>). El rol de diálogo y el estado modal
+  // los aporta el propio <dialog> abierto con showModal(), como en ui.js.
+  const overlay = document.createElement("dialog");
   overlay.className = "scanner-overlay";
-  overlay.setAttribute("role", "dialog");
-  overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-label", title);
   overlay.innerHTML = `
     <div class="scanner-top">
@@ -176,6 +203,12 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
     </div>
   `;
   document.body.appendChild(overlay);
+  // v5.49.3: entrar en la top layer con showModal() — así SIEMPRE queda encima
+  // del modal que lo abrió (producto, catálogo de venta…). jsdom (tests) y
+  // navegadores viejos sin showModal(): fallback con atributo open, igual que
+  // hace ui.js con sus modales.
+  if (typeof overlay.showModal === "function") overlay.showModal();
+  else overlay.setAttribute("open", "");
   document.documentElement.classList.add("scanner-open");
 
   const $ = (sel) => overlay.querySelector(sel);
@@ -287,6 +320,15 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
   }
   document.addEventListener("keydown", onKey, true);
   document.addEventListener("visibilitychange", onVisibility);
+  // v5.49.3: con <dialog> nativo, Escape también dispara el evento "cancel" del
+  // dialog → cerrar por nuestro camino (si el keydown ya lo cerró, `stopped`
+  // hace que close() sea un no-op). "close" cubre un cierre nativo directo:
+  // hay que parar la cámara y limpiar igualmente.
+  overlay.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    close();
+  });
+  overlay.addEventListener("close", close);
 
   $(".scanner-close").addEventListener("click", close);
   $(".scanner-done")?.addEventListener("click", close);
@@ -319,7 +361,10 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        // v5.50.0: pedir 1080p (antes 720p) — códigos más nítidos y lectura a
+        // más distancia. `ideal` (nunca `exact`): si la cámara no lo da, baja
+        // a lo que pueda sin fallar.
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       });
     } catch (err) {
       const name = err?.name || "";
@@ -342,6 +387,12 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
       const track = stream.getVideoTracks()[0];
       const caps = track?.getCapabilities ? track.getCapabilities() : {};
       if (caps && caps.torch) torchBtn.hidden = false;
+      // v5.50.0: foco continuo donde se soporta (Android/Chrome) — algunas
+      // cámaras arrancan con foco único y el código se queda borroso. Si la
+      // cámara no lo trae, no se intenta y todo sigue igual.
+      if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes("continuous")) {
+        try { await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); } catch {}
+      }
     } catch {}
 
     try {

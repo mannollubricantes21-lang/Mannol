@@ -1948,6 +1948,16 @@ kbd {
   transform: translateY(0);
 }
 
+/* v5.49.3: botón único «Forzar actualización» del inicio — sustituye a la
+   tarjeta «Tasas del día». Ocupa todo el ancho, mismo look sobrio que el CTA. */
+.home-force-update {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
 /* ===== Premium section header ===== */
 .premium-section-header {
   display: flex;
