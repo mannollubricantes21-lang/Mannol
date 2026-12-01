@@ -3459,20 +3459,28 @@ export async function listManagers() {
 export async function saveManager(m) {
   const s = await sb();
   if (!s) return "demo-id";
-  try {
-    const r = toRow({ ...m, code: (m.code || "").toUpperCase(), createdAt: m.createdAt || Date.now() });
-    // v5.28.0: si falta la columna nueva (SQL sin ejecutar), se guarda lo demás
-    const missingWh = (e) => e && /commission_wholesale/.test(`${e.message || ""} ${e.details || ""}`);
-    const run = async (row) => {
-      if (m.id) {
-        const { error } = await s.from("managers").update(row).eq("id", m.id);
-        if (error) throw error;
-        return m.id;
-      }
-      const { data, error } = await s.from("managers").insert(row).select().single();
+  // v5.51.26: al EDITAR no se reescribe created_at (antes se ponía la fecha actual en
+  // cada guardado) y los errores YA NO se tragan: antes un guardado rechazado (permisos,
+  // columna, código repetido…) mostraba «Gestor guardado» sin haber guardado nada.
+  const base = m.id ? { ...m, code: (m.code || "").toUpperCase() } : { ...m, code: (m.code || "").toUpperCase(), createdAt: m.createdAt || Date.now() };
+  const r = toRow(base);
+  // v5.28.0: si falta la columna nueva (SQL sin ejecutar), se guarda lo demás
+  const missingWh = (e) => e && /commission_wholesale/.test(`${e.message || ""} ${e.details || ""}`);
+  const run = async (row) => {
+    if (m.id) {
+      // .select(): con RLS un UPDATE sin permiso no da error, solo afecta 0 filas
+      const { data, error } = await s.from("managers").update(row).eq("id", m.id).select("id");
       if (error) throw error;
-      return data.id;
-    };
+      if (!data || data.length === 0) {
+        throw new Error("no se guardó (sin permiso de administrador o el gestor ya no existe)");
+      }
+      return m.id;
+    }
+    const { data, error } = await s.from("managers").insert(row).select().single();
+    if (error) throw error;
+    return data.id;
+  };
+  try {
     try {
       return await run(r);
     } catch (e) {
@@ -3482,7 +3490,7 @@ export async function saveManager(m) {
     }
   } catch (err) {
     console.error("saveManager failed:", err);
-    return "demo-id";
+    throw err;
   }
 }
 
@@ -3490,10 +3498,15 @@ export async function deleteManager(id) {
   const s = await sb();
   if (!s) return;
   try {
-    const { error } = await s.from("managers").delete().eq("id", id);
+    // .select(): con RLS un DELETE sin permiso no da error, solo borra 0 filas
+    const { data, error } = await s.from("managers").delete().eq("id", id).select("id");
     if (error) throw error;
+    if (!data || data.length === 0) {
+      throw new Error("no se eliminó (sin permiso de administrador o el gestor ya no existe)");
+    }
   } catch (err) {
     console.error("deleteManager failed:", err);
+    throw err;
   }
 }
 

@@ -3180,6 +3180,9 @@ export function mountAdminView(container, navigateOrUser) {
           if (m) showManagerDialog(m, () => mountManagersPanel(content, tabGeneration));
         });
       });
+    }).catch((err) => {
+      console.error("mountManagersPanel failed:", err);
+      if (gen === tabGeneration) content.innerHTML = `<div class="empty-state text-danger">Error al cargar gestores: ${esc(err?.message || "desconocido")}</div>`;
     });
   }
 
@@ -3200,10 +3203,11 @@ export function mountAdminView(container, navigateOrUser) {
               <div><label class="label label-xs">Nombre *</label><input class="input" id="m-name" value="${esc(m.name || '')}" /></div>
               <div><label class="label label-xs">Código (sigla) *</label><input class="input" id="m-code" value="${esc(m.code || '')}" placeholder="CM" /></div>
             </div>
-            <div class="grid grid-cols-2 gap-2">
-              <div><label class="label label-xs">Teléfono</label><input class="input" id="m-phone" value="${esc(m.phone || '')}" /></div>
-              <div><label class="label label-xs">Email</label><input class="input" type="email" id="m-email" value="${esc(m.email || '')}" /></div>
-            </div>
+            <div><label class="label label-xs">Teléfono</label><input class="input" id="m-phone" value="${esc(m.phone || '')}" /></div>
+            <label class="flex items-center gap-2 cursor-pointer" style="font-size:0.85rem">
+              <input type="checkbox" id="m-active" ${m.active === false ? "" : "checked"} />
+              Activo <span class="text-xs text-muted">(si lo desmarcas deja de aparecer al vender, sin borrar su historial)</span>
+            </label>
 
             <div style="margin-top:0.25rem;padding-top:0.5rem;border-top:1px solid var(--border)">
               <p class="text-xs font-semibold" style="margin:0 0 0.5rem;color:var(--text-soft)">Tipo de gestor</p>
@@ -3269,7 +3273,7 @@ export function mountAdminView(container, navigateOrUser) {
             </div>
           </div>
         `,
-        footer: `<button class="btn btn-outline" id="m-cancel">Cancelar</button><button class="btn btn-primary" id="m-save">Guardar</button>`,
+        footer: `${isNew ? "" : `<button class="btn btn-danger" id="m-delete" type="button" style="margin-right:auto">Eliminar</button>`}<button class="btn btn-outline" id="m-cancel">Cancelar</button><button class="btn btn-primary" id="m-save">Guardar</button>`,
       });
 
       // Toggle de tipo de gestor: mostrar/ocultar el campo almacén
@@ -3305,13 +3309,27 @@ export function mountAdminView(container, navigateOrUser) {
       });
 
       document.querySelector("#m-cancel").addEventListener("click", close);
+      document.querySelector("#m-delete")?.addEventListener("click", () => {
+        confirmDialog(
+          `¿Eliminar a ${esc(m.name)}? Sus ventas se conservan pero quedan sin gestor, y se borra su historial de comisiones pagadas. Si solo quieres que no aparezca al vender, mejor desmarca «Activo».`,
+          async () => {
+            try {
+              await deleteManager(m.id);
+              toast("Gestor eliminado", "success");
+              close();
+              onSaved();
+            } catch (err) {
+              toast("No se pudo eliminar el gestor: " + (err?.message || "error"), "error", 6000);
+            }
+          }
+        );
+      });
       document.querySelector("#m-save").addEventListener("click", async () => {
         const data = {
           ...(m.id ? { id: m.id } : {}),
           name: document.querySelector("#m-name").value.trim(),
           code: document.querySelector("#m-code").value.trim().toUpperCase(),
           phone: document.querySelector("#m-phone").value.trim() || null,
-          email: document.querySelector("#m-email").value.trim() || null,
           // Nuevos campos
           managerType: document.querySelector('input[name="m-managerType"]:checked')?.value || "REFERRER",
           commissionType: document.querySelector("#m-commissionType").value,
@@ -3319,7 +3337,7 @@ export function mountAdminView(container, navigateOrUser) {
           commission: parseFloat(document.querySelector("#m-commission").value) || 0,
           warehouseId: document.querySelector("#m-warehouseId")?.value || null,
           notes: document.querySelector("#m-notes").value.trim() || null,
-          active: true,
+          active: document.querySelector("#m-active")?.checked !== false,
         };
         if (!data.name || !data.code) { toast("Nombre y código son obligatorios", "error"); return; }
         if (data.managerType === "LOCAL" && !data.warehouseId) {
