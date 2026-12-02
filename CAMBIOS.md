@@ -1,6 +1,6 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
-## Corrección — instalar.sql re-ejecutable y PIN del vendedor 2
+## v5.51.28 — Corrección — instalar.sql re-ejecutable, PIN del vendedor 2, ventas por vendedor, fechas y cierres atrasados
 
 - **supabase/instalar.sql:** `rates_write_admin` y `rates_update_admin` ahora
   llevan su `drop policy if exists` antes del `create policy`. Sin eso, volver a
@@ -37,6 +37,11 @@
 - **Admin → Operaciones → «Historial de ventas»:** el panel admin no tenía
   historial de ventas. Ahora lista las de TODOS los almacenes (filtro por
   almacén, estado y fechas), con detalle, «Cambiar fecha» y cancelar/reabrir.
+
+- **SQL automático:** nuevo workflow `.github/workflows/supabase-sql.yml`. Cada
+  vez que `supabase/instalar.sql` cambia en main, GitHub lo ejecuta en Supabase
+  solo (una transacción: si falla, no aplica nada). Requiere el secreto
+  `SUPABASE_DB_URL` (instrucciones al inicio del archivo del workflow).
 
 ## v5.51.0 — Vuelven las tasas al inicio y el menú ☰ queda limpio (se aclaró el pedido)
 

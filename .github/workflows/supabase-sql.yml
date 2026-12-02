@@ -1,0 +1,63 @@
+name: Aplicar SQL en Supabase
+
+# v5.51.28 — Ejecuta supabase/instalar.sql en tu base de Supabase SOLO, cada vez
+# que ese archivo cambia en main (o a mano: Actions → «Aplicar SQL en Supabase»
+# → Run workflow). Así no hay que abrir el SQL Editor y pegarlo a cada rato.
+#
+# El script es re-ejecutable (create or replace / drop policy if exists / add
+# column if not exists) y aquí se corre en UNA transacción con ON_ERROR_STOP:
+# si algo falla, no se aplica nada y el workflow sale en rojo.
+#
+# CONFIGURACIÓN (una sola vez): Settings → Secrets and variables → Actions →
+# New repository secret:
+#   SUPABASE_DB_URL = cadena de conexión de Postgres de tu proyecto.
+#   En Supabase: botón «Connect» → «Session pooler» (puerto 5432) y copia la URI
+#   (postgresql://postgres.xxxx:[TU-CLAVE]@aws-0-...pooler.supabase.com:5432/postgres)
+#   cambiando [TU-CLAVE] por la contraseña de la base de datos.
+#   (Usa el «Session pooler»: la conexión directa de Supabase es solo IPv6 y los
+#   servidores de GitHub no la alcanzan.)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/instalar.sql'
+      - '.github/workflows/supabase-sql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-sql
+  cancel-in-progress: false
+
+jobs:
+  aplicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Comprobar el secreto
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::Falta el secreto SUPABASE_DB_URL (ver las instrucciones al inicio de este archivo)."
+            exit 1
+          fi
+
+      - name: Instalar el cliente de Postgres
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update -y && sudo apt-get install -y postgresql-client
+          fi
+          psql --version
+
+      - name: Ejecutar supabase/instalar.sql
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/instalar.sql
+          echo "SQL aplicado correctamente."
