@@ -28,7 +28,7 @@ import { CORE_ASSETS } from "./js/precache-plan.js"; // v5.48.0: precache por ro
 // v5.45.0: SW_HASH lo estampa el workflow de GitHub Actions en cada push
 // (commit corto de git). Así sw.js cambia de bytes en CADA push aunque la
 // versión no suba — los navegadores detectan el SW nuevo sin editar nada a mano.
-const SW_STAMP = "5.51.29";
+const SW_STAMP = "5.51.28";
 const SW_HASH = "dev";
 const CACHE_VERSION = `mannol-pos-${APP_VERSION}(${APP_BUILD})-${SW_HASH}`;
 const DATA_CACHE = "mannol-pos-data-v1"; // respuestas de Supabase (se conserva entre versiones)
