@@ -3,7 +3,7 @@
 // =====================================================
 
 import { getStore } from "../store.js";
-import { subscribeSales, updateSaleStatus } from "../db.js";
+import { subscribeSales, updateSaleStatus, updateSaleDate } from "../db.js";
 import { salesOfSeller } from "../seller-earnings.js";
 import { formatMoney, formatDate, formatDateShort, formatWhen, CURRENCY_LABELS, STATUS_LABELS, skeletonStatCard, skeletonRow } from "../currency.js";
 import { toast, icon, showModal, closeModal, esc, copyText, openWhatsApp, confirmDialog } from "../ui.js";
@@ -336,6 +336,7 @@ export function mountSalesHistoryView(container, navigate) {
         ${canChangeStatus && !sale.pendingSync && sale.status === 'PENDIENTE' ? `<button class="btn btn-primary" type="button" data-detail-action="complete">${icon("check", 14)} Completar</button>` : ''}
         ${canChangeStatus && !sale.pendingSync && sale.status === 'COMPLETADA' ? `<button class="btn btn-outline text-danger" type="button" data-detail-action="cancel">${icon("ban", 14)} Cancelar venta</button>` : ''}
         ${canChangeStatus && !sale.pendingSync && sale.status === 'CANCELADA' ? `<button class="btn btn-outline text-warning" type="button" data-detail-action="reopen">${icon("refresh", 14)} Reabrir</button>` : ''}
+        ${canChangeStatus && !sale.pendingSync ? `<button class="btn btn-outline" type="button" data-detail-action="date">${icon("calendar", 14)} Cambiar fecha</button>` : ''}
         <button class="btn btn-outline" id="close-detail">Cerrar</button>`,
     });
     document.querySelector("#close-detail").addEventListener("click", closeModal);
@@ -351,6 +352,7 @@ export function mountSalesHistoryView(container, navigate) {
         }
         closeModal();
         if (action === "again") { sellAgain(sale); return; }
+        if (action === "date") { showDateDialog(sale); return; }
         if (action === "complete") showStatusDialog(sale, "COMPLETADA");
         else if (action === "cancel") showStatusDialog(sale, "CANCELADA");
         else if (action === "reopen") {
@@ -415,6 +417,49 @@ export function mountSalesHistoryView(container, navigate) {
         </div>
       </div>
     `;
+  }
+
+  // v5.51.28: cambiar la fecha de una venta (conserva la hora; no toca stock)
+  function showDateDialog(sale) {
+    const pad = (n) => String(n).padStart(2, "0");
+    const keyOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+    const todayKey = keyOf(Date.now());
+    const close = showModal({
+      title: "Cambiar fecha de la venta",
+      body: `
+        <div style="display:flex;flex-direction:column;gap:0.75rem">
+          <p class="text-sm">Venta <code>${esc(sale.code)}</code> · fecha actual: <strong>${esc(formatDate(sale.createdAt))}</strong></p>
+          <div>
+            <label class="label" for="sale-new-date">Nueva fecha</label>
+            <input class="input" type="date" id="sale-new-date" value="${esc(keyOf(sale.createdAt))}" max="${esc(todayKey)}" />
+          </div>
+          <p class="text-xs text-muted">Solo cambia la fecha (la hora se conserva). El stock, el código y las comisiones no se tocan. Si esa venta ya estaba dentro de un cierre de caja, vuelve a cerrar ese día para actualizarlo.</p>
+        </div>
+      `,
+      footer: `
+        <button class="btn btn-outline" id="date-cancel">Cerrar</button>
+        <button class="btn btn-primary" id="date-confirm">${icon("check", 14)} Guardar fecha</button>
+      `,
+    });
+    document.querySelector("#date-cancel").addEventListener("click", close);
+    document.querySelector("#date-confirm").addEventListener("click", async () => {
+      const v = String(document.querySelector("#sale-new-date").value || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > todayKey) {
+        toast("Elige una fecha de hoy o anterior", "error");
+        return;
+      }
+      if (v === keyOf(sale.createdAt)) { close(); return; }
+      const [y, m, d] = v.split("-").map(Number);
+      const o = new Date(sale.createdAt);
+      const next = new Date(y, m - 1, d, o.getHours(), o.getMinutes(), o.getSeconds()).getTime();
+      try {
+        await updateSaleDate(sale.id, Math.min(next, Date.now()));
+        toast(`Fecha cambiada a ${v}`, "success");
+        close();
+      } catch (err) {
+        toast(err.message || "No se pudo cambiar la fecha", "error", 7000);
+      }
+    });
   }
 
   function showStatusDialog(sale, newStatus) {

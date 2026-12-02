@@ -6,7 +6,7 @@
 import { getStore } from "../store.js";
 import { hasPersistedSupabaseSession } from "../supabase.js";
 import { subscribeSales, subscribeStock, listProducts, listWarehouses, listAllStockAcrossWarehouses, listStockForProductInAllWarehouses, createTransferRequest, listTransferRequests, saveDailyClosure, listDailyClosures, listSalesInRange } from "../db.js";
-import { computeSellerEarnings, renderSellerEarningsCard, monthRange, saleVendorCommission, moneyPair } from "../seller-earnings.js";
+import { computeSellerEarnings, renderSellerEarningsCard, monthRange, saleVendorCommission, moneyPair, salesOfSeller } from "../seller-earnings.js";
 import { vendorRuleLabel } from "../vendor-rule.js";
 import { wholesaleShortages } from "../wholesale-config.js";
 import { computeClosureStats, closureDateKey, validateTransferRequest, buildClosureShareText, suggestRestock, buildRestockText, computeCashCount, cashDiffLabel, CASH_CURRENCIES } from "../sales-stats.js";
@@ -45,7 +45,8 @@ function diffHtml(row) {
 export function mountWarehouseInterior(container, navigate) {
   const store = getStore();
   const warehouse = store.getState().currentWarehouse;
-  let sales = [];
+  let sales = [];      // v5.51.28: solo las del vendedor que tiene la sesión (Hoy, Semana, Mes, historial)
+  let allSales = [];   // todas las del almacén (cierre de caja y pedido sugerido)
   let stock = [];
   let products = [];
   let period = "today";
@@ -72,6 +73,10 @@ export function mountWarehouseInterior(container, navigate) {
   let cashNote = "";
   let cashLoadedFor = null;     // id del cierre del que se cargó lo contado
   let editFloat = false;
+  // v5.51.28: caja de un día anterior (para cerrar días atrasados). "" = hoy.
+  let closureDay = "";
+  let daySales = null;      // ventas de ese día (consulta propia, completa)
+  let daySalesFor = null;
   const floatKey = (k) => `mannol-fondo-${warehouse?.id}-${k}`;
   const readLocalFloat = (k) => { try { return JSON.parse(localStorage.getItem(floatKey(k)) || "null"); } catch { return null; } };
   // v5.22.0: sección visible en el teléfono (Hoy / Inventario / Caja)
@@ -90,6 +95,7 @@ export function mountWarehouseInterior(container, navigate) {
     // Config de vendedores al día (el admin pudo cambiarla después de entrar con el PIN)
     const me = ws.find((w) => w.id === warehouse.id);
     if (me) sellerWh = { ...warehouse, ...me };
+    sales = salesOfSeller(allSales, store.getState().currentUser, sellerWh);
     render();
   }).catch(() => {});
 
@@ -104,14 +110,15 @@ export function mountWarehouseInterior(container, navigate) {
   loadPrevMonth();
 
   const unsubSales = subscribeSales((items) => {
-    sales = items.filter((s) => s.warehouseId === warehouse.id);
+    allSales = items.filter((s) => s.warehouseId === warehouse.id);
+    sales = salesOfSeller(allSales, store.getState().currentUser, sellerWh);
     render();
   }, { warehouseId: warehouse.id });
   const unsubStock = subscribeStock(warehouse.id, (items) => { stock = items; render(); });
 
   // v5.5.0: solicitudes propias + cierres recientes
   listTransferRequests({ toWarehouseId: warehouse.id, limit: 5 }).then((r) => { myRequests = r; render(); }).catch(() => {});
-  listDailyClosures({ warehouseId: warehouse.id, limit: 7 }).then((c) => { recentClosures = c; render(); }).catch(() => {});
+  listDailyClosures({ warehouseId: warehouse.id, limit: 60 }).then((c) => { recentClosures = c; render(); }).catch(() => {});
 
   // Cargar stock de otros almacenes (para el tab "Otros almacenes")
   async function loadOtherStock() {
@@ -285,10 +292,17 @@ export function mountWarehouseInterior(container, navigate) {
     const zeroCurrs = ["USD", "MN", "EUR", "TRANSFERENCIA"].filter((c) => !(stats.byCurrency[c].count > 0 || stats.byCurrency[c].amount > 0));
 
     // v5.5.0: cierre de caja — siempre del DÍA, independiente del período elegido
-    const nowDate = new Date();
-    const todayFrom = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
-    const todayStats = computeClosureStats(sales, { fromMs: todayFrom, toMs: todayFrom + 86400000 });
-    const todayKey = closureDateKey(Date.now());
+    // v5.51.28: «todayKey» es el día de la caja que se está viendo: hoy, o el día
+    // atrasado que se eligió arriba de la caja.
+    const realTodayKey = closureDateKey(Date.now());
+    const todayKey = closureDay || realTodayKey;
+    const isOtherDay = todayKey !== realTodayKey;
+    const [dY, dM, dD] = todayKey.split("-").map(Number);
+    const todayFrom = new Date(dY, dM - 1, dD).getTime();
+    const todayTo = new Date(dY, dM - 1, dD + 1).getTime();
+    const dayPool = isOtherDay && daySales && daySalesFor === todayKey ? daySales : allSales;
+    const todayStats = computeClosureStats(dayPool, { fromMs: todayFrom, toMs: todayTo });
+    const dayLabel = isOtherDay ? todayKey : "hoy";
     // v5.24.0: un registro del día puede ser solo la APERTURA (closed = false)
     const todayRow = recentClosures.find((c) => c.closureDate === todayKey) || null;
     const todayClosed = todayRow && todayRow.closed !== false ? todayRow : null;
@@ -322,7 +336,7 @@ export function mountWarehouseInterior(container, navigate) {
 
     // v5.21.0: pedido sugerido (ventas de 30 días: este mes + el pasado)
     const salesById = new Map();
-    [...(prevSales || []), ...sales].forEach((x) => salesById.set(x.id, x));
+    [...(prevSales || []), ...allSales].forEach((x) => salesById.set(x.id, x));
     const restock = products.length && stock.length
       ? suggestRestock({ products, stock, sales: [...salesById.values()] })
       : [];
@@ -396,7 +410,7 @@ export function mountWarehouseInterior(container, navigate) {
         <!-- Caja del día (v5.5.0 → v5.24.0: fondo inicial + arqueo + marcas) -->
         <div class="card wi-cierre" data-sec="caja">
           <div class="card-header" style="display:flex;justify-content:space-between;align-items:center">
-            <h3 class="card-title flex items-center gap-1">${icon("receipt", 14)} Caja de hoy</h3>
+            <h3 class="card-title flex items-center gap-1">${icon("receipt", 14)} Caja de ${dayLabel}</h3>
             ${todayClosed
               ? `<span class="badge badge-accent" style="font-size:0.625rem">Cerrada · ${esc(todayClosed.createdByName || '')}</span>`
               : openingFloat
@@ -404,6 +418,16 @@ export function mountWarehouseInterior(container, navigate) {
                 : `<span class="badge" style="font-size:0.625rem">Sin abrir</span>`}
           </div>
           <div class="card-content cash-card" style="padding:0.625rem 0.75rem;display:flex;flex-direction:column;gap:0.75rem">
+
+            <!-- v5.51.28: elegir el día de la caja (para cerrar días atrasados) -->
+            <div class="cash-block">
+              <label class="label label-xs" for="cash-day-input">Día de la caja</label>
+              <div style="display:flex;gap:0.5rem;align-items:center">
+                <input class="input" type="date" id="cash-day-input" value="${esc(todayKey)}" max="${esc(realTodayKey)}" style="flex:1" />
+                ${isOtherDay ? `<button type="button" class="btn btn-outline btn-sm" id="cash-day-today">Hoy</button>` : ""}
+              </div>
+              ${isOtherDay ? `<p class="text-xs mt-1" style="color:var(--warning);font-weight:600">⚠ Estás en la caja del ${esc(todayKey)}, no la de hoy.</p>` : ""}
+            </div>
 
             <!-- 1 · Fondo inicial -->
             <div class="cash-block">
@@ -465,7 +489,7 @@ export function mountWarehouseInterior(container, navigate) {
                 <button class="btn btn-secondary btn-sm" id="share-closure-copy" aria-label="Copiar el resumen del cierre">${icon("copy", 14)} Copiar texto</button>
               </div>
             ` : `
-              <button class="btn btn-primary btn-lg btn-block" id="close-cash-btn">${icon("check", 16)} Cerrar caja de hoy</button>
+              <button class="btn btn-primary btn-lg btn-block" id="close-cash-btn">${icon("check", 16)} Cerrar caja de ${dayLabel}</button>
             `}
             ${recentClosures.filter((c) => c.closed !== false).length > 0 ? `
               <button class="btn btn-ghost btn-sm btn-block" data-toggle-closures>
@@ -473,14 +497,14 @@ export function mountWarehouseInterior(container, navigate) {
               </button>
               ${closuresOpen ? `
                 <div style="display:flex;flex-direction:column;gap:0.25rem">
-                  ${recentClosures.filter((c) => c.closed !== false).map((c) => {
+                  ${recentClosures.filter((c) => c.closed !== false).slice(0, 10).map((c) => {
                     const d = c.cashDifference || {};
                     const diffs = Object.entries(d).filter(([_, v]) => Math.abs(Number(v) || 0) >= 0.01)
                       .map(([cur, v]) => `<span style="color:${v > 0 ? "var(--primary)" : "var(--danger)"}">${v > 0 ? "+" : "−"}${formatMoney(Math.abs(v), cur)}</span>`).join(" ");
                     return `
                     <div style="display:flex;justify-content:space-between;align-items:center;padding:0.375rem 0.5rem;border:1px solid var(--border);border-radius:var(--radius-sm)">
                       <div>
-                        <div class="text-xs font-medium">${esc(c.closureDate)}${c.closureDate === todayKey ? ' · hoy' : ''}</div>
+                        <div class="text-xs font-medium">${esc(c.closureDate)}${c.closureDate === realTodayKey ? ' · hoy' : ''}</div>
                         <div class="text-xs text-muted">${c.salesCount} ventas · ${c.unitsSold} u · por ${esc(c.createdByName || '—')}${diffs ? ` · ${diffs}` : (c.countedCash ? " · cuadró" : "")}</div>
                       </div>
                       <strong class="text-sm" style="color:var(--accent-usd)">${formatMoney(c.totalUSD, "USD")}</strong>
@@ -756,6 +780,35 @@ export function mountWarehouseInterior(container, navigate) {
       });
     });
 
+    // v5.51.28: cambiar el día de la caja
+    const goToDay = (key) => {
+      closureDay = key && key !== realTodayKey ? key : "";
+      cashCount = { USD: "", MN: "", EUR: "" };
+      cashNote = "";
+      cashLoadedFor = null;
+      editFloat = false;
+      daySales = null;
+      daySalesFor = null;
+      if (closureDay) {
+        const [y, m, d] = closureDay.split("-").map(Number);
+        const wanted = closureDay;
+        listSalesInRange({ warehouseId: warehouse.id, from: new Date(y, m - 1, d).getTime(), to: new Date(y, m - 1, d + 1).getTime() })
+          .then((list) => { if (closureDay === wanted && list) { daySales = list; daySalesFor = wanted; render(); } })
+          .catch(() => {});
+      }
+      render();
+    };
+    container.querySelector("#cash-day-input")?.addEventListener("change", (e) => {
+      const v = String(e.target.value || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > realTodayKey) {
+        toast("Elige el día de hoy o uno anterior", "error");
+        e.target.value = todayKey;
+        return;
+      }
+      goToDay(v);
+    });
+    container.querySelector("#cash-day-today")?.addEventListener("click", () => goToDay(""));
+
     // v5.24.0: caja del día — fondo, conteo y cierre
     const saveClosure = async (extra) => {
       const user = store.getState().currentUser;
@@ -771,7 +824,7 @@ export function mountWarehouseInterior(container, navigate) {
       if (res && res.missingColumns) {
         toast("Guardado sin el fondo/arqueo: el administrador debe ejecutar el SQL de caja v5.24 en Supabase", "warning", 7000);
       }
-      recentClosures = await listDailyClosures({ warehouseId: warehouse.id, limit: 7 }).catch(() => recentClosures);
+      recentClosures = await listDailyClosures({ warehouseId: warehouse.id, limit: 60 }).catch(() => recentClosures);
       return res;
     };
     container.querySelector("[data-cash-edit-float]")?.addEventListener("click", () => { editFloat = true; render(); });
@@ -814,7 +867,7 @@ export function mountWarehouseInterior(container, navigate) {
         const counted = {}; const diff = {};
         live.rows.filter((r) => r.hasCount).forEach((r) => { counted[r.currency] = r.counted; diff[r.currency] = r.diff; });
         const resumen = live.rows.filter((r) => r.hasCount).map((r) => `${r.currency}: ${cashDiffLabel(r, formatMoney)}`).join(" · ");
-        const msg = (todayClosed ? "¿Actualizar el cierre de hoy?" : "¿Cerrar la caja de hoy?") +
+        const msg = (todayClosed ? `¿Actualizar el cierre de ${dayLabel}?` : `¿Cerrar la caja de ${dayLabel}?`) +
           ` ${todayStats.salesCount} venta(s) · ${formatMoney(todayStats.totalUSD, "USD")}` +
           (resumen ? `<br><strong>${esc(resumen)}</strong>` : "<br>No contaste el efectivo (puedes cerrar igual).") +
           (live.anyDiff && !cashNote.trim() ? "<br><span style=\"color:var(--warning)\">Hay diferencia: conviene anotar el motivo.</span>" : "");
@@ -827,7 +880,7 @@ export function mountWarehouseInterior(container, navigate) {
               cashNote: cashNote.trim() || null,
               closed: true,
             });
-            toast(res && res.updated ? "Cierre de hoy actualizado" : "Caja cerrada", "success");
+            toast(res && res.updated ? `Cierre de ${dayLabel} actualizado` : "Caja cerrada", "success");
             closuresOpen = true;
             render();
           } catch (err) {
@@ -840,7 +893,7 @@ export function mountWarehouseInterior(container, navigate) {
     const closureText = () => buildClosureShareText({
       warehouseName: warehouse.name,
       warehouseCode: warehouse.code,
-      dateMs: Date.now(),
+      dateMs: isOtherDay ? todayFrom + 12 * 3600000 : Date.now(),
       stats: todayStats,
       closedBy: todayClosed ? (todayClosed.createdByName || "—") : null,
       fmt: formatMoney,
@@ -935,7 +988,7 @@ export function mountWarehouseInterior(container, navigate) {
       const cajaBtn = document.querySelector('.nav-btn[data-nav="wi-caja"]');
       if (cajaBtn) {
         cajaBtn.querySelector(".nav-badge")?.remove();
-        if (!todayClosed && (todayStats.salesCount > 0 || openingFloat)) cajaBtn.insertAdjacentHTML("beforeend", `<span class="nav-badge nav-badge--dot" role="img" aria-label="Caja sin cerrar" title="Caja sin cerrar"></span>`);
+        if (!isOtherDay && !todayClosed && (todayStats.salesCount > 0 || openingFloat)) cajaBtn.insertAdjacentHTML("beforeend", `<span class="nav-badge nav-badge--dot" role="img" aria-label="Caja sin cerrar" title="Caja sin cerrar"></span>`);
       }
     } catch {}
 

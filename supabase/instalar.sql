@@ -3716,3 +3716,41 @@ create policy "web_vitals_delete_admin" on public.web_vitals
 drop policy if exists "pin_attempts_delete_admin" on public.pin_attempts;
 create policy "pin_attempts_delete_admin" on public.pin_attempts
   for delete to authenticated using (public.is_admin());
+
+
+-- ############################################################
+-- ## v5.51.28 · Cambiar la fecha de una venta ya registrada
+-- ############################################################
+-- Re-ejecutable. Solo sesiones con cuenta (admin/gestor/almacén); la sesión con
+-- PIN no puede (igual que cancelar). No toca stock, código ni comisiones.
+create or replace function public.update_sale_date(
+  p_sale_id text,
+  p_new_created_at timestamptz
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  if auth.uid() is null or not public.is_active_user() then
+    raise exception 'Sin permiso para cambiar la fecha';
+  end if;
+  if p_new_created_at is null or p_new_created_at > now() + interval '5 minutes' then
+    raise exception 'La fecha no puede ser futura';
+  end if;
+  update public.sales
+     set created_at  = p_new_created_at,
+         completed_at = case when completed_at is not null then p_new_created_at else completed_at end,
+         day_of_week = extract(dow from p_new_created_at)::int
+   where id = p_sale_id;
+  if not found then
+    raise exception 'Venta no encontrada';
+  end if;
+end;
+$$;
+
+revoke all on function public.update_sale_date(text, timestamptz) from public, anon;
+grant execute on function public.update_sale_date(text, timestamptz) to authenticated;
+
+notify pgrst, 'reload schema';

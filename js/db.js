@@ -2469,6 +2469,28 @@ export async function updateSaleStatus(saleId, newStatus, reason = null, userId 
 }
 
 /**
+ * v5.51.28: cambia la fecha de una venta ya registrada (RPC update_sale_date).
+ * No toca stock, código ni comisiones.
+ * @param {string} saleId
+ * @param {number} newCreatedAtMs
+ * @returns {Promise<void>}
+ */
+export async function updateSaleDate(saleId, newCreatedAtMs) {
+  const s = await sb();
+  if (!s) return;
+  const { error } = await s.client.rpc("update_sale_date", {
+    p_sale_id: saleId,
+    p_new_created_at: new Date(newCreatedAtMs).toISOString(),
+  });
+  if (error) {
+    if (error.code === "PGRST202" || /update_sale_date/.test(error.message || "")) {
+      throw new Error("Falta ejecutar el SQL nuevo: abre supabase/instalar.sql en Supabase y ejecútalo completo.");
+    }
+    throw error;
+  }
+}
+
+/**
  * @param {string} saleId
  * @param {string} reason
  * @returns {Promise<void>}

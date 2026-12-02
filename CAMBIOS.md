@@ -13,6 +13,27 @@
 - **db.js (saveWarehouse):** si Supabase no actualiza ninguna fila (RLS bloquea
   el UPDATE sin dar error) ahora se muestra un error en vez de «guardado».
 
+- **Ventas por vendedor (Hoy / Semana / Mes e historial):** en almacenes con
+  dos vendedores con PIN, la pantalla del almacén mostraba las ventas y el
+  dinero de AMBOS vendedores (en cualquier día, no solo el mismo). Ahora cada
+  perfil ve solo lo suyo. El cierre de caja del día y el pedido sugerido siguen
+  usando todo el almacén (el cierre es uno por almacén y día).
+- **Venta con fecha:** en la pantalla de venta, «Gestor, fecha y nota» tiene un
+  selector de fecha para subir ventas de días anteriores (no permite fechas
+  futuras). La fecha se conserva entre ventas y avisa en amarillo mientras no
+  sea hoy.
+
+- **Cierre de caja de días anteriores:** en Caja hay «Día de la caja» con un
+  selector de fecha (hoy o anterior). Al elegir un día, la caja muestra las
+  ventas de ESE día, su fondo y conteo, y el cierre se guarda con esa fecha
+  (sin tocar el de hoy). Aviso amarillo mientras no sea hoy; «Hoy» vuelve.
+
+- **Cambiar la fecha de una venta ya subida:** en el detalle de la venta
+  (Historial de ventas) hay «Cambiar fecha». Solo cambia la fecha (conserva la
+  hora; no toca stock, código ni comisiones). Solo con sesión de cuenta (admin /
+  gestor), igual que cancelar. Requiere ejecutar de nuevo `supabase/instalar.sql`
+  (función nueva `update_sale_date`).
+
 ## v5.51.0 — Vuelven las tasas al inicio y el menú ☰ queda limpio (se aclaró el pedido)
 
 - **Aclaración del negocio:** la retirada de la tarjeta «Tasas del día» en

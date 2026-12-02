@@ -38,6 +38,10 @@ export function mountSalesView(container, navigate) {
   let selectedManagerCode = "";
   let selectedManager = null;
   let note = "";
+  // v5.51.28: fecha de la venta (para subir ventas de días anteriores). "" = hoy.
+  // No se borra al terminar una venta: así se suben varias seguidas del mismo día.
+  let saleDate = "";
+  const localDateKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   let paymentMode = "SINGLE"; // SINGLE | MULTI
   let selectedCurrency = "USD";
   let multiPayments = { USD: 0, MN: 0, EUR: 0, TRANSFERENCIA: 0 };
@@ -533,10 +537,10 @@ export function mountSalesView(container, navigate) {
         `}
 
         <!-- v5.23.0: opcionales plegados (gestor en menudeo + nota) para no distraer -->
-        <details class="sale-extras sale-cart-part" data-sale-extras ${extrasOpen || note ? "open" : ""}>
+        <details class="sale-extras sale-cart-part" data-sale-extras ${extrasOpen || note || saleDate ? "open" : ""}>
           <summary>
-            <span class="flex items-center gap-1">${icon("users", 14)} Gestor y nota <span class="text-muted" style="font-weight:500">(opcional)</span></span>
-            <span class="sale-extras-sum">${[selectedManager ? esc(selectedManager.name) : "", note ? "con nota" : ""].filter(Boolean).join(" · ")}</span>
+            <span class="flex items-center gap-1">${icon("users", 14)} Gestor, fecha y nota <span class="text-muted" style="font-weight:500">(opcional)</span></span>
+            <span class="sale-extras-sum">${[saleDate ? `📅 ${esc(saleDate)}` : "", selectedManager ? esc(selectedManager.name) : "", note ? "con nota" : ""].filter(Boolean).join(" · ")}</span>
           </summary>
           <div style="display:flex;flex-direction:column;gap:0.75rem;padding-top:0.625rem">
             ${`
@@ -545,6 +549,14 @@ export function mountSalesView(container, navigate) {
               <select class="select" id="manager-code">${managerOptionsHtml()}</select>
               ${selectedManager ? `<p class="text-xs text-muted mt-1">${esc(selectedManager.name)}${selectedManager.code ? ` · Código: ${esc(selectedManager.code)}` : ''}${selectedManager.phone ? ` · ${esc(selectedManager.phone)}` : ''}</p>` : ''}
             </div>`}
+            <div>
+              <label class="label flex items-center gap-1" for="sale-date-input">${icon("calendar", 14)} Fecha de la venta</label>
+              <div style="display:flex;gap:0.5rem;align-items:center">
+                <input class="input" type="date" id="sale-date-input" value="${esc(saleDate || localDateKey())}" max="${esc(localDateKey())}" style="flex:1" />
+                ${saleDate ? `<button type="button" class="btn btn-outline btn-sm" id="sale-date-today">Hoy</button>` : ""}
+              </div>
+              ${saleDate ? `<p class="text-xs mt-1" style="color:var(--warning);font-weight:600">⚠ Las ventas se registrarán con fecha ${esc(saleDate)}, no hoy. Vuelve a «Hoy» al terminar.</p>` : `<p class="text-xs text-muted mt-1">Cámbiala solo para subir ventas de días anteriores.</p>`}
+            </div>
             <div>
               <label class="label flex items-center gap-1" for="note-input">${icon("receipt", 14)} Nota / Observaciones</label>
               <textarea class="textarea" id="note-input" placeholder="Ej: cliente frecuente, datos de envío, acuerdo de pago, descripción del vehículo..." maxlength="500" style="min-height:4rem">${note}</textarea>
@@ -1178,6 +1190,22 @@ export function mountSalesView(container, navigate) {
         if (re) { re.focus(); re.select(); }
       });
     });
+
+    // v5.51.28: fecha de la venta
+    const saleDateInput = container.querySelector("#sale-date-input");
+    if (saleDateInput) {
+      saleDateInput.addEventListener("change", (e) => {
+        const v = String(e.target.value || "");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > localDateKey()) {
+          toast("Elige una fecha de hoy o anterior", "error");
+          e.target.value = saleDate || localDateKey();
+          return;
+        }
+        saleDate = v === localDateKey() ? "" : v;
+        render();
+      });
+    }
+    container.querySelector("#sale-date-today")?.addEventListener("click", () => { saleDate = ""; render(); });
 
     // Nota
     let noteDraftTimer = null;
@@ -1936,7 +1964,14 @@ export function mountSalesView(container, navigate) {
     // del vendedor. La auditoría se guarda en la venta (originalWarehouseId, etc.)
     const allWarehouses = await listWarehouses();
     const settings = store.getState().settings || {};
-    const createdAt = Date.now();
+    // v5.51.28: con fecha elegida (venta de un día anterior) se usa ese día con
+    // la hora actual; sin fecha, ahora mismo.
+    const createdAt = (() => {
+      if (!saleDate || saleDate >= localDateKey()) return Date.now();
+      const [y, m, d] = saleDate.split("-").map(Number);
+      const n = new Date();
+      return new Date(y, m - 1, d, n.getHours(), n.getMinutes(), n.getSeconds()).getTime();
+    })();
     const {
       effective: effectiveWh,
       weekendRedirect,
