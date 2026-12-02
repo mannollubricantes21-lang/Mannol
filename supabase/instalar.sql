@@ -2377,10 +2377,12 @@ create policy "rates_read_anyone" on public.rates
 -- RLS), y la tasa manual se fija desde Admin → Tasas, así que el flujo real
 -- no cambia. El registro de intentos queda en la auditoría de la app.
 drop policy if exists "rates_write_authed" on public.rates;
+drop policy if exists "rates_write_admin" on public.rates;
 create policy "rates_write_admin" on public.rates
   for insert to authenticated with check (public.is_admin());
 
 drop policy if exists "rates_update_authed" on public.rates;
+drop policy if exists "rates_update_admin" on public.rates;
 create policy "rates_update_admin" on public.rates
   for update to authenticated using (public.is_admin()) with check (public.is_admin());
 

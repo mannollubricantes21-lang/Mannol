@@ -1,5 +1,18 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## Corrección — instalar.sql re-ejecutable y PIN del vendedor 2
+
+- **supabase/instalar.sql:** `rates_write_admin` y `rates_update_admin` ahora
+  llevan su `drop policy if exists` antes del `create policy`. Sin eso, volver a
+  ejecutar el script daba «ERROR 42710: policy "rates_write_admin" for table
+  "rates" already exists» y, al ser una sola transacción, se revertía TODO.
+- **Admin → Almacenes:** en almacenes con dos vendedores con PIN propio el botón
+  «PIN» solo cambiaba el PIN del vendedor 1 (el del vendedor 2 no se podía ver
+  ni cambiar rápido). Ahora hay «PIN V1» y «PIN V2», la tabla muestra los dos y
+  no deja poner el mismo PIN a ambos.
+- **db.js (saveWarehouse):** si Supabase no actualiza ninguna fila (RLS bloquea
+  el UPDATE sin dar error) ahora se muestra un error en vez de «guardado».
+
 ## v5.51.0 — Vuelven las tasas al inicio y el menú ☰ queda limpio (se aclaró el pedido)
 
 - **Aclaración del negocio:** la retirada de la tarjeta «Tasas del día» en

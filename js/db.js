@@ -1042,8 +1042,16 @@ export async function saveWarehouse(w) {
   const full = sanitizeWarehouseRow(toRow(base));
   const attempt = async (r) => {
     if (w.id) {
-      const { error } = await s.from("warehouses").update(r).eq("id", w.id);
+      const { data, error } = await s.from("warehouses").update(r).eq("id", w.id).select("id");
       if (error) throw error;
+      // RLS no da error cuando bloquea un UPDATE: simplemente actualiza 0 filas.
+      // Antes la app decía «guardado» aunque no se hubiera cambiado nada (p. ej.
+      // el PIN del vendedor). Ahora se avisa.
+      if (Array.isArray(data) && data.length === 0) {
+        const e = new Error("No se guardó nada: tu sesión no tiene permiso de administrador o el almacén ya no existe. Cierra sesión, vuelve a entrar como admin y reintenta.");
+        e.code = "NO_ROWS_UPDATED";
+        throw e;
+      }
       return w.id;
     }
     const { data, error } = await s.from("warehouses").insert(r).select().single();

@@ -2802,20 +2802,34 @@ export function mountAdminView(container, navigateOrUser) {
                     <td class="text-xs text-muted">${esc(w.address || '—')}</td>
                     <td class="text-xs">${sellersSummaryHtml(w)}</td>
                     <td class="text-center">
-                      ${w.pin ? `
+                      ${(() => {
+                        const two = sellerModeOf(w) === 'pin';
+                        const pinChip = (val, label) => `
                         <div style="display:inline-flex;align-items:center;gap:0.375rem">
+                          ${label ? `<span class="text-xs text-muted">${label}</span>` : ''}
                           <code class="font-mono" style="font-size:0.875rem;font-weight:700;color:var(--primary);background:var(--bg-soft);padding:0.125rem 0.5rem;border-radius:var(--radius-sm)">
-                            ${pinVisible ? esc(w.pin) : '••••'}
+                            ${pinVisible ? esc(val) : '••••'}
                           </code>
-                          <button class="btn btn-ghost btn-sm" data-reveal-pin="${esc(w.id)}" aria-label="${pinVisible ? 'Ocultar' : 'Revelar'} el PIN de ${esc(w.name)}" title="${pinVisible ? 'Ocultar' : 'Revelar'} PIN" style="padding:0.25rem 0.5rem">
-                            ${icon(pinVisible ? "eyeOff" : "eye", 12)}
-                          </button>
-                        </div>
-                      ` : `<span class="badge">Sin PIN (acceso libre)</span>`}
+                        </div>`;
+                        const revealBtn = `<button class="btn btn-ghost btn-sm" data-reveal-pin="${esc(w.id)}" aria-label="${pinVisible ? 'Ocultar' : 'Revelar'} el PIN de ${esc(w.name)}" title="${pinVisible ? 'Ocultar' : 'Revelar'} PIN" style="padding:0.25rem 0.5rem">${icon(pinVisible ? "eyeOff" : "eye", 12)}</button>`;
+                        if (two) {
+                          return `<div style="display:inline-flex;flex-direction:column;gap:0.25rem;align-items:center">
+                            ${w.pin ? pinChip(w.pin, 'V1') : '<span class="badge">V1 sin PIN</span>'}
+                            ${w.seller2Pin ? pinChip(w.seller2Pin, 'V2') : '<span class="badge">V2 sin PIN</span>'}
+                            ${(w.pin || w.seller2Pin) ? revealBtn : ''}
+                          </div>`;
+                        }
+                        return w.pin
+                          ? `<div style="display:inline-flex;align-items:center;gap:0.375rem">${pinChip(w.pin, '')}${revealBtn}</div>`
+                          : `<span class="badge">Sin PIN (acceso libre)</span>`;
+                      })()}
                     </td>
                     <td class="text-right">
-                      <div style="display:flex;gap:0.25rem;justify-content:flex-end">
-                        ${w.pin ? `<button class="btn btn-outline btn-sm" data-change-pin="${esc(w.id)}" title="Cambiar PIN">${icon("key", 12)} PIN</button>` : ''}
+                      <div style="display:flex;gap:0.25rem;justify-content:flex-end;flex-wrap:wrap">
+                        ${sellerModeOf(w) === 'pin'
+                          ? `<button class="btn btn-outline btn-sm" data-change-pin="${esc(w.id)}" data-slot="1" title="Cambiar PIN del vendedor 1">${icon("key", 12)} PIN V1</button>
+                             <button class="btn btn-outline btn-sm" data-change-pin="${esc(w.id)}" data-slot="2" title="Cambiar PIN del vendedor 2">${icon("key", 12)} PIN V2</button>`
+                          : (w.pin ? `<button class="btn btn-outline btn-sm" data-change-pin="${esc(w.id)}" data-slot="1" title="Cambiar PIN">${icon("key", 12)} PIN</button>` : '')}
                         <button class="btn btn-ghost btn-sm" data-edit-wh="${esc(w.id)}">Editar</button>
                       </div>
                     </td>
@@ -2846,7 +2860,8 @@ export function mountAdminView(container, navigateOrUser) {
         content.querySelectorAll("[data-change-pin]").forEach((btn) => {
           btn.addEventListener("click", () => {
             const w = warehouses.find((x) => x.id === btn.dataset.changePin);
-            if (w) showChangePinDialog(w, () => mountWarehousesPanel(content, tabGeneration));
+            const slot = btn.dataset.slot === "2" ? 2 : 1;
+            if (w) showChangePinDialog(w, () => mountWarehousesPanel(content, tabGeneration), slot);
           });
         });
       }
@@ -2855,14 +2870,21 @@ export function mountAdminView(container, navigateOrUser) {
   }
 
   // Modal: cambiar solo el PIN de un almacén (sin tocar los demás campos)
-  function showChangePinDialog(warehouse, onSaved) {
+  function showChangePinDialog(warehouse, onSaved, slot = 1) {
+    const twoPins = sellerModeOf(warehouse) === "pin";
+    const isV2 = twoPins && slot === 2;
+    const currentPin = isV2 ? warehouse.seller2Pin : warehouse.pin;
+    const otherPin = isV2 ? warehouse.pin : warehouse.seller2Pin;
+    const who = twoPins
+      ? ` (${isV2 ? (warehouse.sellerWeekendName || "vendedor 2") : (warehouse.sellerName || "vendedor 1")})`
+      : "";
     const close = showModal({
-      title: `Cambiar PIN de ${warehouse.name}`,
+      title: `Cambiar PIN de ${warehouse.name}${who}`,
       body: `
         <div style="display:flex;flex-direction:column;gap:0.75rem">
           <div style="background:var(--bg-soft);padding:0.625rem 0.75rem;border-radius:var(--radius);border:1px solid var(--border)">
             <div class="text-xs text-muted">PIN actual</div>
-            <code class="font-mono" style="font-size:1.125rem;font-weight:700;color:var(--primary)">${esc(warehouse.pin || '—')}</code>
+            <code class="font-mono" style="font-size:1.125rem;font-weight:700;color:var(--primary)">${esc(currentPin || '—')}</code>
           </div>
           <div>
             <label class="label label-xs">Nuevo PIN (4-8 dígitos) *</label>
@@ -2922,9 +2944,14 @@ export function mountAdminView(container, navigateOrUser) {
         toast("Los PINs no coinciden", "error");
         return;
       }
+      if (twoPins && otherPin && newPin === otherPin) {
+        toast("Los dos vendedores no pueden tener el mismo PIN", "error");
+        return;
+      }
       try {
-        await saveWarehouse({ ...warehouse, pin: newPin });
-        toast(`PIN de ${warehouse.name} actualizado`, "success");
+        // Solo se manda el PIN que se está cambiando (V1 → pin, V2 → seller2Pin)
+        await saveWarehouse({ ...warehouse, ...(isV2 ? { seller2Pin: newPin } : { pin: newPin }) });
+        toast(`PIN de ${warehouse.name}${who} actualizado`, "success");
         close();
         onSaved();
       } catch (err) {
