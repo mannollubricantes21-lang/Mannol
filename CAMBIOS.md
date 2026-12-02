@@ -34,6 +34,10 @@
   gestor), igual que cancelar. Requiere ejecutar de nuevo `supabase/instalar.sql`
   (función nueva `update_sale_date`).
 
+- **Admin → Operaciones → «Historial de ventas»:** el panel admin no tenía
+  historial de ventas. Ahora lista las de TODOS los almacenes (filtro por
+  almacén, estado y fechas), con detalle, «Cambiar fecha» y cancelar/reabrir.
+
 ## v5.51.0 — Vuelven las tasas al inicio y el menú ☰ queda limpio (se aclaró el pedido)
 
 - **Aclaración del negocio:** la retirada de la tarjeta «Tasas del día» en

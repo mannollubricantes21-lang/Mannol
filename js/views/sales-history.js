@@ -11,10 +11,11 @@ import { buildTicketText, cartFromSale, mnRateLabel, paymentSummary } from "../t
 import { exportToCSV } from "../csv-export.js";
 import { notifySaleCompleted } from "../push-notify.js";
 
-export function mountSalesHistoryView(container, navigate) {
+export function mountSalesHistoryView(container, navigate, opts = {}) {
   const store = getStore();
   const user = store.getState().currentUser;
-  const warehouse = store.getState().currentWarehouse;
+  // v5.51.28: en el panel admin (opts.allWarehouses) se ven las ventas de TODOS los almacenes
+  const warehouse = opts.allWarehouses ? null : store.getState().currentWarehouse;
   // v5.21.0: el acceso por PIN ve su historial, pero no anula ni completa
   // (eso lo hace un gestor o el admin)
   const canChangeStatus = user?.role !== "empleado_pin";
@@ -22,6 +23,7 @@ export function mountSalesHistoryView(container, navigate) {
   let sales = [];
   let search = "";
   let statusFilter = "all";
+  let whFilter = "all"; // solo sin almacén fijo (panel admin)
   let dateFrom = "";
   let dateTo = "";
   let isLoading = true;
@@ -51,6 +53,7 @@ export function mountSalesHistoryView(container, navigate) {
 
     const filtered = sales.filter((s) => {
       if (statusFilter !== "all" && s.status !== statusFilter) return false;
+      if (!warehouse && whFilter !== "all" && s.warehouseId !== whFilter) return false;
       if (dateFrom) {
         const from = new Date(dateFrom).getTime();
         if (s.createdAt < from) return false;
@@ -116,6 +119,10 @@ export function mountSalesHistoryView(container, navigate) {
                 <span style="position:absolute;left:0.75rem;top:50%;transform:translateY(-50%);color:var(--text-muted)" aria-hidden="true">${icon("search", 16)}</span>
                 <input class="input" placeholder="Buscar por código, vendedor, gestor, cliente, nota o producto..." id="search-input" value="${search}" style="padding-left:2.25rem" aria-label="Buscar ventas" />
               </div>
+              ${!warehouse ? (() => {
+                const whs = [...new Map(sales.filter((x) => x.warehouseId).map((x) => [x.warehouseId, x.warehouseName || x.warehouseCode || x.warehouseId])).entries()];
+                return `<select class="select" id="wh-filter" style="width:10rem" aria-label="Filtrar por almacén"><option value="all">Todos los almacenes</option>${whs.map(([id, nm]) => `<option value="${esc(id)}" ${whFilter === id ? "selected" : ""}>${esc(nm)}</option>`).join("")}</select>`;
+              })() : ""}
               <select class="select" id="status-filter" style="width:9rem" aria-label="Filtrar por estado">
                 <option value="all" ${statusFilter === "all" ? "selected" : ""}>Todos</option>
                 <option value="COMPLETADA" ${statusFilter === "COMPLETADA" ? "selected" : ""}>Completadas</option>
@@ -136,7 +143,7 @@ export function mountSalesHistoryView(container, navigate) {
                     <tr>
                       <td class="text-xs font-mono tl-hide">${esc(s.code)}${s.saleType === "WHOLESALE" ? ` <span class="badge badge-accent" style="font-size:0.5625rem">MAY</span>` : ''}${s.pendingSync ? ` <span class="badge badge-warning badge-pending-sync" style="font-size:0.5625rem" title="Guardada en este equipo · se sube sola">Por subir</span>` : ''}</td>
                       <td class="text-xs tl-hide">${formatDate(s.createdAt)}</td>
-                      <td class="text-sm tl-hide">${esc(s.userName || 'Empleado PIN')}</td>
+                      <td class="text-sm tl-hide">${esc(s.userName || 'Empleado PIN')}${!warehouse && (s.warehouseCode || s.warehouseName) ? ` <span class="badge badge-outline" style="font-size:0.5625rem">${esc(s.warehouseCode || s.warehouseName)}</span>` : ''}</td>
                       <td class="text-sm tl-hide">${esc(s.managerName || '—')}</td>
                       <td class="text-center tl-hide">${s.items.length}</td>
                       <td class="text-center tl-hide"><span class="badge badge-outline">${s.paymentMode === 'MULTI' ? 'Multi' : esc(s.currency || '—')}</span></td>
@@ -156,7 +163,7 @@ export function mountSalesHistoryView(container, navigate) {
                             <span class="badge ${s.status === 'COMPLETADA' ? 'badge-accent' : s.status === 'CANCELADA' ? 'badge-danger' : 'badge-warning'} tl-mini">${STATUS_LABELS[s.status] || esc(s.status)}</span>
                             <span class="tl-amount">${formatMoney(s.totalAmount, "USD")}</span>
                           </span>
-                          <span class="tl-meta">${formatWhen(s.createdAt)} · ${s.items.length} ${s.items.length === 1 ? 'ítem' : 'ítems'}${s.managerName ? ` · ${esc(s.managerName)}` : ''} · ${esc(s.userName || 'Empleado PIN')}</span>
+                          <span class="tl-meta">${formatWhen(s.createdAt)} · ${s.items.length} ${s.items.length === 1 ? 'ítem' : 'ítems'}${s.managerName ? ` · ${esc(s.managerName)}` : ''} · ${esc(s.userName || 'Empleado PIN')}${!warehouse && (s.warehouseCode || s.warehouseName) ? ` · ${esc(s.warehouseCode || s.warehouseName)}` : ''}</span>
                           <span class="tl-chevron" aria-hidden="true">${icon("chevronRight", 16)}</span>
                         </button>
                       </td>
@@ -187,6 +194,7 @@ export function mountSalesHistoryView(container, navigate) {
         if (newInput) { newInput.focus(); newInput.setSelectionRange(search.length, search.length); }
       });
     }
+    container.querySelector("#wh-filter")?.addEventListener("change", (e) => { whFilter = e.target.value; currentPage = 1; render(); });
     const statusSelect = container.querySelector("#status-filter");
     if (statusSelect) {
       statusSelect.addEventListener("change", (e) => { statusFilter = e.target.value; currentPage = 1; render(); });

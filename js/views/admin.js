@@ -79,6 +79,7 @@ const NAV_SECTIONS = [
     items: [
       { id: "transfers", label: "Transferencias", icon: "arrowLeftRight" },
       { id: "movements", label: "Movimientos", icon: "listTree" },
+      { id: "sales", label: "Historial de ventas", icon: "receipt" }, // v5.51.28
       { id: "closures", label: "Cierres de caja", icon: "receipt" },
       { id: "audit", label: "Auditoría", icon: "receipt" },
     ],
@@ -134,6 +135,7 @@ export function mountAdminView(container, navigateOrUser) {
   const store = getStore();
   let activeTab = "dashboard"; // Por defecto: dashboard con todas las opciones de gestión visibles
   let tabGeneration = 0;
+  let salesPanelCleanup = null; // v5.51.28: suscripción del historial de ventas del admin
   let sidebarOpen = false;
   let pendingTransfersCount = 0; // badge rojo en sidebar
   let closuresReportPeriod = "week"; // v5.6.0: "week" | "month" | "30d"
@@ -948,6 +950,7 @@ export function mountAdminView(container, navigateOrUser) {
     const content = container.querySelector("#admin-tab-content");
     if (!content) return;
     const myGen = ++tabGeneration;
+    if (salesPanelCleanup) { try { salesPanelCleanup(); } catch {} salesPanelCleanup = null; }
     // v5.48.0: tras cada import dinámico se valida la generación — si el
     // admin cambió de sección mientras llegaba el módulo, no se monta.
     const stale = () => myGen !== tabGeneration;
@@ -1020,6 +1023,13 @@ export function mountAdminView(container, navigateOrUser) {
       }
       case "transfers": mountTransfersPanel(content, myGen); break;
       case "movements": mountMovementsPanel(content, myGen); break;
+      case "sales": { // v5.51.28: historial de ventas de todos los almacenes (cambiar fecha, cancelar…)
+        const { mountSalesHistoryView } = await import("./sales-history.js");
+        if (stale()) return;
+        content.innerHTML = "";
+        salesPanelCleanup = mountSalesHistoryView(content, navigate || (() => {}), { allWarehouses: true });
+        break;
+      }
       case "closures": mountClosuresPanel(content, myGen); break;
       case "storage": mountStoragePanel(content, myGen); break;
       case "settings": {

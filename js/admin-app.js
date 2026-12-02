@@ -146,6 +146,7 @@ function setupAdminSearch() {
       { id: "rates", label: "Tasas", icon: "trendingUp" },
       { id: "transfers", label: "Transferencias", icon: "arrowLeftRight" },
       { id: "movements", label: "Movimientos de stock", icon: "listTree" },
+      { id: "sales", label: "Historial de ventas", icon: "receipt" },
       { id: "storage", label: "Almacenamiento de imágenes", icon: "cloud" },
       { id: "weekend", label: "Regla de fin de semana", icon: "calendar" },
       { id: "audit", label: "Auditoría", icon: "receipt" },
