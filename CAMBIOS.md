@@ -1,5 +1,22 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## Sin publicar — Inventario por marca, miniaturas y «Copiar stock»
+
+- **Almacén → Inventario → Stock:** la lista se separa por marca (MANNOL primero,
+  luego A-Z y «Sin marca» al final) con encabezado fijo y cantidad de productos.
+  Los agotados quedan al final de cada marca. Cada producto muestra su miniatura
+  (`thumbUrl` o `imageUrl`; icono si no tiene foto).
+- **Botón «Copiar stock»:** copia al portapapeles TODO el stock disponible
+  (cantidad > 0, sin importar la búsqueda ni los filtros de la lista), separado
+  por marca, con unidades por marca y total. Pensado para pegar en WhatsApp.
+- **Historial de ventas (teléfono):** cada ficha muestra como título el producto
+  (con «2×» si lleva más de una unidad, y «+N más» si la venta tiene varios) y
+  la marca, en vez del código de ticket. El código sigue en el detalle de la
+  venta y en la búsqueda. Ventas sin productos muestran el código como antes.
+- **sales-stats.js:** nuevas funciones puras `groupByBrand`, `buildStockShareText` y
+  `summarizeSaleItems`
+  (tests en `tests/stock-share.test.js`).
+
 ## v5.51.28 — Corrección — instalar.sql re-ejecutable, PIN del vendedor 2, ventas por vendedor, fechas y cierres atrasados
 
 - **supabase/instalar.sql:** `rates_write_admin` y `rates_update_admin` ahora

@@ -2853,6 +2853,24 @@ h1, h2, h3, .card-title { overflow-wrap: anywhere; }
   border-left-color: color-mix(in oklab, var(--danger) 70%, transparent);
   background: color-mix(in oklab, var(--danger) 7%, var(--bg-elevated));
 }
+/* Inventario del almacén: encabezado por marca + miniatura */
+.stock-brand-head {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0.3125rem 0.5rem; margin-top: 0.25rem;
+  background: var(--bg-elevated); border-bottom: 1px solid var(--border);
+  font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-muted);
+}
+.stock-brand-head:first-child { margin-top: 0; }
+.stock-brand-count { font-weight: 700; opacity: 0.8; }
+.stock-thumb {
+  width: 2.5rem; height: 2.5rem; flex-shrink: 0; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 0.375rem; border: 1px solid var(--border);
+  background: var(--bg-soft); color: var(--text-muted);
+}
+.stock-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .qty-pill {
   min-width: 2.375rem; text-align: center; padding: 0.1875rem 0.5rem;
   border-radius: 999px; font-weight: 800; font-size: 0.8125rem; flex-shrink: 0;

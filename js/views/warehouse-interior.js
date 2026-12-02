@@ -9,7 +9,7 @@ import { subscribeSales, subscribeStock, listProducts, listWarehouses, listAllSt
 import { computeSellerEarnings, renderSellerEarningsCard, monthRange, saleVendorCommission, moneyPair, salesOfSeller } from "../seller-earnings.js";
 import { vendorRuleLabel } from "../vendor-rule.js";
 import { wholesaleShortages } from "../wholesale-config.js";
-import { computeClosureStats, closureDateKey, validateTransferRequest, buildClosureShareText, suggestRestock, buildRestockText, computeCashCount, cashDiffLabel, CASH_CURRENCIES } from "../sales-stats.js";
+import { computeClosureStats, closureDateKey, validateTransferRequest, buildClosureShareText, suggestRestock, buildRestockText, groupByBrand, buildStockShareText, computeCashCount, cashDiffLabel, CASH_CURRENCIES } from "../sales-stats.js";
 import { getPendingCount } from "../offline-sync.js";
 import { formatMoney, formatDate } from "../currency.js";
 import { sortOutOfStockLast } from "../catalog-facets.js";
@@ -520,7 +520,8 @@ export function mountWarehouseInterior(container, navigate) {
         <div class="card wi-inv" data-sec="inv">
           <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem">
             <h3 class="card-title flex items-center gap-1">${icon("boxes", 14)} Inventario</h3>
-            <div style="display:flex;gap:0.25rem">
+            <div style="display:flex;gap:0.25rem;align-items:center;flex-wrap:wrap">
+              <button type="button" class="btn btn-outline btn-sm" id="copy-stock-btn" title="Copiar todo el stock disponible, separado por marca" aria-label="Copiar todo el stock disponible por marca" style="font-size:0.6875rem;padding:0.125rem 0.5rem">${icon("copy", 12)} Copiar stock</button>
               ${lowStock > 0 ? `<button class="badge badge-warning" data-stock-filter="low" style="font-size:0.5625rem;cursor:pointer;border:none;font-weight:700" title="Ver solo productos con stock bajo">${lowStock} bajo${stockFilter === 'low' ? ' ✕' : ''}</button>` : ''}
               ${outOfStock > 0 ? `<button class="badge badge-danger" data-stock-filter="out" style="font-size:0.5625rem;cursor:pointer;border:none;font-weight:700" title="Ver solo productos agotados">${outOfStock} agotado${stockFilter === 'out' ? ' ✕' : ''}</button>` : ''}
             </div>
@@ -540,27 +541,37 @@ export function mountWarehouseInterior(container, navigate) {
                 <input class="input" id="stock-search" placeholder="Buscar..." value="${search}" style="padding-left:2rem;font-size:0.8125rem;height:2.25rem" />
               </div>
               <div style="max-height:22rem;overflow-y:auto;display:flex;flex-direction:column;gap:0.25rem">
-                ${filteredProducts.map((p) => {
-                  const s = stockMap[p.id];
-                  const qty = s?.quantity ?? 0;
-                  const min = s?.minStock || p.minStock || 5;
-                  const isLow = qty > 0 && qty <= min;
-                  const isOut = qty === 0;
-                  // v5.7.0: marca solo si NO es MANNOL (evita ruido repetido) + precio para admin + mínimo de referencia
-                  const brandTxt = (p.brand && p.brand !== "MANNOL") ? esc(p.brand) + ' · ' : '';
-                  const adminPrice = isAdmin && (s?.localPrice || p.salePrice) ? formatMoney(s?.localPrice || p.salePrice, "USD") + ' · ' : '';
-                  return `
+                ${(() => {
+                  // Agrupar por marca (MANNOL primero, A-Z, «Sin marca» al final); agotados al final de cada marca
+                  const ordered = groupByBrand(filteredProducts, (p) => p.brand);
+                  return ordered.map((g) => `
+                    <div class="stock-brand-head">
+                      <span>${esc(g.label)}</span>
+                      <span class="stock-brand-count">${g.items.length}</span>
+                    </div>
+                    ${g.items.map((p) => {
+                      const s = stockMap[p.id];
+                      const qty = s?.quantity ?? 0;
+                      const min = s?.minStock || p.minStock || 5;
+                      const isLow = qty > 0 && qty <= min;
+                      const isOut = qty === 0;
+                      const adminPrice = isAdmin && (s?.localPrice || p.salePrice) ? formatMoney(s?.localPrice || p.salePrice, "USD") + ' · ' : '';
+                      const thumb = p.thumbUrl || p.imageUrl || p.imageURL;
+                      return `
                     <div class="stock-row ${isOut ? 'out' : isLow ? 'low' : ''}">
+                      <div class="stock-thumb" aria-hidden="true">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" decoding="async" />` : icon("droplet", 16)}</div>
                       <div style="flex:1;min-width:0">
                         <div class="text-xs font-semibold truncate" ${isOut ? 'style="color:var(--text-muted)"' : ''}>${esc(p.name)}</div>
-                        <div class="text-xs text-muted truncate">${brandTxt}${adminPrice}<span style="opacity:0.8">mín ${min}</span></div>
+                        <div class="text-xs text-muted truncate">${adminPrice}<span style="opacity:0.8">mín ${min}</span></div>
                       </div>
                       <span class="qty-pill ${isOut ? 'out' : isLow ? 'low' : ''}">${qty}</span>
                       ${isOut ? '<span class="badge badge-danger" style="font-size:0.5rem;flex-shrink:0">Agotado</span>' : isLow ? '<span class="badge badge-warning" style="font-size:0.5rem;flex-shrink:0">Bajo</span>' : ''}
                       <button class="btn btn-ghost btn-sm" data-view-others="${esc(p.id)}" title="Ver en otros almacenes" style="padding:0.25rem 0.5rem">${icon("mapPin", 12)}</button>
                     </div>
                   `;
-                }).join("")}
+                    }).join("")}
+                  `).join("");
+                })()}
                 ${filteredProducts.length === 0 ? `
                   <div class="empty-state text-xs">
                     <div class="empty-state-icon">${icon("boxes", 20)}</div>
@@ -901,6 +912,14 @@ export function mountWarehouseInterior(container, navigate) {
       note: cashNote.trim(),
     });
     container.querySelector("#share-closure-wa")?.addEventListener("click", () => openWhatsApp(closureText()));
+    // Copiar TODO el stock disponible (qty > 0) por marca; ignora búsqueda y filtros de la lista
+    container.querySelector("#copy-stock-btn")?.addEventListener("click", async () => {
+      const items = products.map((p) => ({ name: p.name, brand: p.brand, qty: stockMap[p.id]?.quantity ?? 0 }));
+      const text = buildStockShareText({ warehouseName: warehouse.name, warehouseCode: warehouse.code, dateMs: Date.now(), items });
+      const ok = await copyText(text);
+      const n = items.filter((i) => i.qty > 0).length;
+      toast(ok ? `Stock copiado (${n} producto${n === 1 ? "" : "s"})` : "No se pudo copiar el stock", ok ? "success" : "warning");
+    });
     container.querySelector("#share-closure-copy")?.addEventListener("click", async () => {
       const ok = await copyText(closureText());
       toast(ok ? "Resumen del cierre copiado" : "No se pudo copiar el resumen", ok ? "success" : "warning");

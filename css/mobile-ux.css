@@ -1141,6 +1141,11 @@ dialog.scanner-overlay::backdrop { background: #000; }
   .tl-amount { margin-left: auto; padding-left: 0.375rem; font-size: 1rem; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tl-meta { font-size: 0.75rem; line-height: 1.4; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tl-meta strong { font-weight: 600; color: var(--text-soft); }
+  /* Historial: producto + marca como título de la ficha (el código queda en el detalle y en la búsqueda) */
+  .tl-prod { display: flex; align-items: baseline; gap: 0.375rem; min-width: 0; }
+  .tl-prod-name { flex: 0 1 auto; min-width: 0; font-size: 0.9375rem; font-weight: 700; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tl-prod-more { flex: none; font-size: 0.6875rem; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
+  .tl-prod-brand { flex: 0 1 auto; min-width: 0; margin-left: auto; font-size: 0.625rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tl-note { font-size: 0.75rem; font-style: italic; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tl-chevron { position: absolute; right: 0.5rem; top: 50%; transform: translateY(-50%); display: inline-flex; color: var(--text-muted); }
 

@@ -5,6 +5,7 @@
 import { getStore } from "../store.js";
 import { subscribeSales, updateSaleStatus, updateSaleDate } from "../db.js";
 import { salesOfSeller } from "../seller-earnings.js";
+import { summarizeSaleItems } from "../sales-stats.js";
 import { formatMoney, formatDate, formatDateShort, formatWhen, CURRENCY_LABELS, STATUS_LABELS, skeletonStatCard, skeletonRow } from "../currency.js";
 import { toast, icon, showModal, closeModal, esc, copyText, openWhatsApp, confirmDialog } from "../ui.js";
 import { buildTicketText, cartFromSale, mnRateLabel, paymentSummary } from "../ticket.js";
@@ -155,8 +156,12 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
                       </td>
                       <td class="tl-only">
                         <button type="button" class="tl-tile tl-${s.status === 'COMPLETADA' ? 'ok' : s.status === 'CANCELADA' ? 'bad' : 'warn'}" data-view-sale="${esc(s.id)}" title="Ver detalle">
+                          ${(() => {
+                            const sum = summarizeSaleItems(s.items);
+                            if (!sum.name) return `<span class="tl-prod"><span class="tl-prod-name">${esc(s.code)}</span></span>`;
+                            return `<span class="tl-prod"><span class="tl-prod-name">${sum.qty > 1 ? `${esc(sum.qty)}× ` : ''}${esc(sum.name)}</span>${sum.more ? `<span class="tl-prod-more">+${sum.more} más</span>` : ''}${sum.brands.length ? `<span class="tl-prod-brand">${esc(sum.brands.join(' · '))}</span>` : ''}</span>`;
+                          })()}
                           <span class="tl-top">
-                            <span class="tl-code">${esc(s.code)}</span>
                             ${s.saleType === "WHOLESALE" ? `<span class="badge badge-accent tl-mini">MAY</span>` : ''}
                             ${s.pendingSync ? `<span class="badge badge-warning tl-mini badge-pending-sync" title="Guardada en este equipo · se sube sola">Por subir</span>` : ''}
                             <span class="badge badge-outline tl-mini">${s.paymentMode === 'MULTI' ? 'Multi' : s.currency === 'TRANSFERENCIA' ? 'Transf.' : esc(s.currency || '—')}</span>

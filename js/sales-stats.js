@@ -474,6 +474,86 @@ export function buildRestockText({ warehouseName, items }) {
 
 
 /**
+ * Agrupa una lista por marca: MANNOL primero, luego A-Z, «Sin marca» al final.
+ * Dentro de cada marca se conserva el orden de entrada.
+ * @template T
+ * @param {T[]} list
+ * @param {(x: T) => string} [brandOf]
+ * @returns {{ label: string, items: T[] }[]}
+ */
+export function groupByBrand(list, brandOf = (x) => x.brand) {
+  const groups = new Map();
+  for (const x of list || []) {
+    const label = String(brandOf(x) || "").trim() || "Sin marca";
+    const key = label.toUpperCase();
+    if (!groups.has(key)) groups.set(key, { label, items: [] });
+    groups.get(key).items.push(x);
+  }
+  const rank = (k) => (k === "MANNOL" ? 0 : k === "SIN MARCA" ? 2 : 1);
+  return Array.from(groups.entries())
+    .sort((a, b) => rank(a[0]) - rank(b[0]) || a[1].label.localeCompare(b[1].label, "es"))
+    .map(([, g]) => g);
+}
+
+/**
+ * Texto del stock disponible (solo cantidad > 0), separado por marca, para copiar/WhatsApp.
+ * @param {object} p
+ * @param {string} [p.warehouseName]
+ * @param {string} [p.warehouseCode]
+ * @param {number} p.dateMs
+ * @param {{ name: string, brand?: string, qty: number }[]} p.items
+ */
+export function buildStockShareText({ warehouseName, warehouseCode, dateMs, items }) {
+  let date = "";
+  try {
+    date = new Date(dateMs).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  } catch {
+    date = new Date(dateMs).toISOString().slice(0, 10);
+  }
+  const avail = (items || []).filter((i) => (Number(i.qty) || 0) > 0);
+  const lines = [];
+  lines.push("*MANNOL · Stock disponible*");
+  lines.push(`${warehouseName || "Almacén"}${warehouseCode ? ` (${warehouseCode})` : ""} · ${date}`);
+  if (!avail.length) {
+    lines.push("", "Sin stock disponible.");
+    return lines.join("\n");
+  }
+  const sorted = [...avail].sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "es"));
+  for (const g of groupByBrand(sorted)) {
+    const units = g.items.reduce((n, i) => n + (Number(i.qty) || 0), 0);
+    lines.push("", `*${g.label}* (${g.items.length} prod. · ${units} u)`);
+    for (const i of g.items) lines.push(`• ${i.name || "—"} — ${Number(i.qty) || 0} u`);
+  }
+  const totalUnits = avail.reduce((n, i) => n + (Number(i.qty) || 0), 0);
+  lines.push("", `Total: ${avail.length} producto${avail.length === 1 ? "" : "s"} · ${totalUnits} unidades`);
+  return lines.join("\n");
+}
+
+/**
+ * Resumen de los productos de una venta para listas compactas (historial).
+ * @param {{ name?: string, productName?: string, brand?: string, quantity?: number }[]} items
+ * @returns {{ name: string, qty: number, more: number, brands: string[] }}
+ *   name/qty: primer producto; more: cuántos productos distintos hay además del primero;
+ *   brands: marcas distintas de TODA la venta (sin vacías, orden de aparición).
+ */
+export function summarizeSaleItems(items) {
+  const list = Array.isArray(items) ? items : [];
+  const first = list[0];
+  const brands = [];
+  const seen = new Set();
+  for (const i of list) {
+    const b = String(i?.brand || "").trim();
+    if (b && !seen.has(b.toUpperCase())) { seen.add(b.toUpperCase()); brands.push(b); }
+  }
+  return {
+    name: first ? String(first.name || first.productName || "Producto") : "",
+    qty: first ? Number(first.quantity) || 1 : 0,
+    more: Math.max(0, list.length - 1),
+    brands,
+  };
+}
+
+/**
  * v5.34.0: almacenes con ventas completadas ese día y sin cierre de caja.
  * @param {object[]} warehouses
  * @param {object[]} closures      cierres (closureDate "YYYY-MM-DD", warehouseId)
