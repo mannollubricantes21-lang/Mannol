@@ -47,6 +47,17 @@ jobs:
             echo "::error::Falta el secreto SUPABASE_DB_URL (ver las instrucciones al inicio de este archivo)."
             exit 1
           fi
+          # v5.52.0: errores típicos del secreto, con la solución (nunca se imprime la clave)
+          case "$SUPABASE_DB_URL" in
+            postgresql://*|postgres://*) ;;
+            *) echo "::error::SUPABASE_DB_URL debe empezar por postgresql:// (copia la URI completa de Connect → Session pooler)."; exit 1 ;;
+          esac
+          case "$SUPABASE_DB_URL" in
+            *"["*|*"]"*) echo "::error::SUPABASE_DB_URL todavía tiene los corchetes [TU-CLAVE]: sustitúyelos (con los corchetes también) por la contraseña real de la base."; exit 1 ;;
+          esac
+          case "$SUPABASE_DB_URL" in
+            *"@db."*".supabase.co"*) echo "::error::Esa es la conexión directa (solo IPv6): GitHub no llega. Usa «Session pooler» (…pooler.supabase.com:5432)."; exit 1 ;;
+          esac
 
       - name: Instalar el cliente de Postgres
         run: |
@@ -59,5 +70,14 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
+          set +e
           psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 --single-transaction -f supabase/instalar.sql
+          code=$?
+          set -e
+          if [ "$code" -eq 2 ]; then
+            echo "::error::No se pudo CONECTAR a Supabase (código 2). Revisa SUPABASE_DB_URL: usuario postgres.<ref>, contraseña correcta (si tiene @ : / # ? % escríbela codificada, p. ej. @ = %40), puerto 5432 del Session pooler y que el proyecto no esté pausado."
+          elif [ "$code" -ne 0 ]; then
+            echo "::error::El SQL falló (código $code): mira arriba el mensaje de Postgres con la línea del error."
+          fi
+          [ "$code" -eq 0 ] || exit "$code"
           echo "SQL aplicado correctamente."

@@ -2847,6 +2847,12 @@ export async function saveRateConfig(config) {
     // v5.32.0: el token va aparte (función solo-admin), nunca con la tabla
     const { apiToken, ...rest } = config || {};
     if ("apiToken" in (config || {})) await saveRateApiToken(apiToken);
+    // v5.52.0: manual_usd_rate / manual_eur_rate son NOT NULL en la base. «Sin tasa
+    // manual» se guarda con el valor de fábrica (320 / 345), que la app ya trata
+    // como «no hay tasa manual» (realManual). Antes mandaba null y Postgres
+    // rechazaba TODO el guardado (por eso el margen se quedaba en +10).
+    if ("manualUsdRate" in rest && rest.manualUsdRate == null) rest.manualUsdRate = FACTORY_MANUAL.usd;
+    if ("manualEurRate" in rest && rest.manualEurRate == null) rest.manualEurRate = FACTORY_MANUAL.eur;
     const r = toRow({ ...rest, id: "default" });
     const { error } = await s.from("rate_config").upsert(r, { onConflict: "id" });
     if (error) throw error;

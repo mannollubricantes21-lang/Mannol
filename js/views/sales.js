@@ -15,7 +15,7 @@ import { toast, actionToast, icon, showModal, closeModal, esc, confirmDialog } f
 import { computeTopSellers, findProductByCode, clampSaleQty, saleQtyChips } from "../sales-stats.js";
 import { openScanner, canUseCamera } from "../barcode-scanner.js";
 import { buildCatalogFacets, filterCatalog, NO_CATEGORY, sortOutOfStockLast } from "../catalog-facets.js";
-import { roundCents, rateUSD, usdToNative, summarizeMultiPayment, billPresetsFor, normalizePaymentPreference, applyMnSurcharge, mixRestInMN, normalizeMixSurcharges } from "../payment-utils.js";
+import { roundCents, rateUSD, usdToNative, summarizeMultiPayment, billPresetsFor, normalizePaymentPreference, applyMnSurcharge, mixRestInMN } from "../payment-utils.js";
 import { getDataAgeMs, formatDataAge } from "../data-freshness.js"; // v5.17: «stock de hace X min»
 import { rateAgeMs, rateAgeChipHtml } from "../rate-age.js"; // v5.45.0: edad de la tasa
 import { managerChipsHtml, bindManagerChips, openManagerPicker, managerShortName } from "./manager-picker.js"; // v5.52.0: gestor con botones
@@ -135,39 +135,12 @@ export function mountSalesView(container, navigate) {
   }
   // v5.20.0: pago mixto — el resto en MN se cobra a la tasa del día MÁS un
   // recargo por cada USD (+10 / +20 MN). Se recuerda por almacén.
-  // v5.21.0: los valores (+10 / +20…) y el marcado por defecto los define
-  // el admin en Admin → Tasas. La elección del vendedor se recuerda por
-  // almacén hasta que el admin cambie el valor por defecto.
-  const mixKey = draftWh ? `mannol-mix-surcharge-v2-${draftWh.id}` : null;
-  const mixCfg = () => normalizeMixSurcharges(store.getState().settings);
-  let mnSurchargeChoice = null;
-  try {
-    const saved = mixKey ? JSON.parse(localStorage.getItem(mixKey) || "null") : null;
-    if (saved && saved.def === mixCfg().def) mnSurchargeChoice = Number(saved.v);
-  } catch {}
+  // v5.52.0: el recargo del pago mixto YA NO existe. El +10 / +20 se pone UNA vez en
+  // Admin → Tasas (margen sobre el USD) y la tasa que llega aquí ya lo incluye:
+  // el resto en MN = tasa con margen. El trabajador no elige nada.
   let mnTouched = false; // el vendedor escribió el monto en MN a mano
-  // v5.52.0: antes solo el admin podía cambiar el recargo y los almacenes se
-  // quedaban fijos en +10 (no se podía poner +20). Ahora todos eligen entre los
-  // botones que define el admin; la tasa real sigue sin mostrarse.
-  const canPickSurcharge = () => true;
-  function currentSurcharge() {
-    const cfg = mixCfg();
-    if (!canPickSurcharge()) return cfg.def;
-    return mnSurchargeChoice != null && cfg.options.includes(mnSurchargeChoice) ? mnSurchargeChoice : cfg.def;
-  }
-  function setMnSurcharge(v) {
-    const cfg = mixCfg();
-    mnSurchargeChoice = cfg.options.includes(Number(v)) ? Number(v) : cfg.def;
-    try { if (mixKey) localStorage.setItem(mixKey, JSON.stringify({ v: mnSurchargeChoice, def: cfg.def })); } catch {}
-  }
-  /** Tasas para el pago mixto: el MN lleva el recargo por USD. */
-  // Ajustes al día (recargos que pudo cambiar el admin)
-  import("../db.js").then((m) => m.getSettings()).then((st) => {
-    if (!st) return;
-    const before = JSON.stringify(mixCfg());
-    store.setSettings(st);
-    if (paymentMode === "MULTI" && JSON.stringify(mixCfg()) !== before && container.isConnected) render();
-  }).catch(() => {});
+  const currentSurcharge = () => 0;
+  /** Tasas del pago mixto: la tasa del día ya trae el margen de Admin → Tasas. */
   function multiRates() {
     return applyMnSurcharge(payRates(), currentSurcharge());
   }
@@ -595,13 +568,6 @@ export function mountSalesView(container, navigate) {
                 `).join("")}
               </div>
             ` : `
-              <!-- v5.20.0: recargo por USD cuando el resto se cobra en MN -->
-              ${canPickSurcharge() && mixCfg().options.length > 1 ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.5rem">
-                <span class="text-xs text-muted">Resto en MN con recargo por USD:</span>
-                <div class="seg-group" role="group" aria-label="Recargo por USD al cobrar en MN">
-                  ${mixCfg().options.map((v) => `<button type="button" class="seg ${currentSurcharge() === v ? 'seg-on' : ''}" data-mix-surcharge="${v}" aria-pressed="${currentSurcharge() === v}">${v === 0 ? 'Tasa' : '+' + v}</button>`).join("")}
-                </div>
-              </div>` : ""}
               <div class="grid grid-cols-2 gap-2">
                 ${CURRENCIES.map((curr) => `
                   <div style="padding:0.75rem;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-elevated)">
@@ -1257,13 +1223,6 @@ export function mountSalesView(container, navigate) {
         if (curr === "MN") mnTouched = multiPayments.MN > 0;
         else { autoFillMN(); paintMnAuto(); }
         refreshMultiStatus();
-      });
-    });
-    container.querySelectorAll("[data-mix-surcharge]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        setMnSurcharge(btn.dataset.mixSurcharge);
-        mnTouched = false; // con el nuevo recargo se recalcula el resto en MN
-        render();
       });
     });
     container.querySelectorAll("[data-multi-rest]").forEach((btn) => {

@@ -16,7 +16,7 @@ import {
   listStock, listSales, adjustStock,
   getRateConfig, saveRateConfig, syncRatesFromElToque,
   listStockMovements,
-  getSettings, saveSettings, saveMixSurchargeSettings, saveVendorRuleSettings,
+  getSettings, saveSettings, saveVendorRuleSettings,
   // Nuevas funciones v5.3.0
   listCardsWithBalances, getCardBalance, addCardMovement,
   listAllStockAcrossWarehouses, listStockForProductInAllWarehouses,
@@ -36,7 +36,6 @@ import {
 import { CURRENCIES, CATEGORY_COLORS, STOCK_REASONS, STOCK_REASON_LABELS } from "../types.js";
 import { lineChart, barChart, sparkline, COLORS } from "../charts.js";
 import { exportToCSV, exportMultipleCSVs } from "../csv-export.js";
-import { normalizeMixSurcharges } from "../payment-utils.js";
 import { normalizeVendorRule, vendorRuleLabel } from "../vendor-rule.js";
 import { computeSellerEarnings, sellerModeOf, saleVendorCommission, productsWithoutVendorCommission, monthRange, moneyPair } from "../seller-earnings.js";
 import { closureDateKey, aggregateClosuresReport, reportPeriodRange } from "../sales-stats.js";
@@ -5969,64 +5968,13 @@ export function mountAdminView(container, navigateOrUser) {
           await load();
         } catch (err) {
           btn.disabled = false;
-          toast("No se pudo guardar: " + (err?.message || "error"), "error", 6000);
+          toast(err?.message || "No se pudo guardar las tasas", "error", 7000);
         }
       });
 
-      mountMixSurchargeCard(content.firstElementChild);
     }
 
     load();
-  }
-
-  // ===== v5.21.0: recargos del pago mixto (MN por cada USD) =====
-  function mountMixSurchargeCard(host) {
-    if (!host) return;
-    const card = document.createElement("div");
-    card.className = "card";
-    card.innerHTML = `<div class="card-content"><div class="spinner spinner-sm"></div></div>`;
-    host.appendChild(card);
-    getSettings().then((st) => {
-      const cfg = normalizeMixSurcharges(st);
-      const opts = cfg.options.filter((v) => v > 0);
-      card.innerHTML = `
-        <div class="card-header"><h3 class="card-title">${icon("wallet", 16)} Pago mixto: recargo en MN por cada USD</h3></div>
-        <div class="card-content" style="display:flex;flex-direction:column;gap:0.75rem">
-          <p class="text-xs text-muted" style="margin:0">Cuando el cliente paga una parte en USD y el resto en MN, el resto se calcula a la tasa del día <strong>más</strong> este recargo. Ej.: tasa 320 + 10 → 1 USD = 330 MN.</p>
-          <div class="grid grid-cols-2 gap-2">
-            <div>
-              <label class="label label-xs" for="mix-opts">Botones de recargo (MN)</label>
-              <input class="input" id="mix-opts" inputmode="numeric" value="${esc(opts.join(", "))}" placeholder="10, 20" />
-              <p class="text-xs text-muted" style="margin:0.25rem 0 0">Separados por coma · hasta 4 · vacío = sin recargo</p>
-            </div>
-            <div>
-              <label class="label label-xs" for="mix-def">Marcado por defecto</label>
-              <select class="select" id="mix-def">
-                ${cfg.options.map((v) => `<option value="${v}" ${v === cfg.def ? "selected" : ""}>${v === 0 ? "Tasa del día (sin recargo)" : "+" + v + " MN"}</option>`).join("")}
-              </select>
-            </div>
-          </div>
-          <div><button class="btn btn-primary btn-sm" id="mix-save">${icon("save", 14)} Guardar recargos</button></div>
-        </div>`;
-      const optsInput = card.querySelector("#mix-opts");
-      const defSel = card.querySelector("#mix-def");
-      // Al cambiar la lista se rehace el desplegable
-      optsInput.addEventListener("input", () => {
-        const c = normalizeMixSurcharges({ mixSurchargeOptions: optsInput.value, mixSurchargeDefault: Number(defSel.value) });
-        defSel.innerHTML = c.options.map((v) => `<option value="${v}" ${v === c.def ? "selected" : ""}>${v === 0 ? "Tasa del día (sin recargo)" : "+" + v + " MN"}</option>`).join("");
-      });
-      card.querySelector("#mix-save").addEventListener("click", async () => {
-        const c = normalizeMixSurcharges({ mixSurchargeOptions: optsInput.value, mixSurchargeDefault: Number(defSel.value) });
-        const options = c.options.filter((v) => v > 0);
-        try {
-          await saveMixSurchargeSettings(options, c.def);
-          getStore().setSettings({ mixSurchargeOptions: options, mixSurchargeDefault: c.def });
-          toast("Recargos guardados: los vendedores los verán al abrir Ventas", "success");
-        } catch (err) {
-          toast(err.message || "No se pudo guardar", "error", 7000);
-        }
-      });
-    }).catch(() => { card.innerHTML = `<div class="card-content text-xs text-muted">No se pudieron cargar los recargos.</div>`; });
   }
 
   // ===== AUDIT (stock movements) =====
