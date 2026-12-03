@@ -8,7 +8,6 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 const state = vi.hoisted(() => ({
   rateConfigRow: null, // fila que «devuelve» Supabase
   upserts: [], // captura de upserts (para ver qué se guarda de verdad)
-  upsertError: null, // v5.52.0: simular que Supabase RECHAZA el guardado
   online: true,
 }));
 
@@ -45,7 +44,6 @@ vi.mock("../js/supabase.js", () => {
               }),
               upsert: vi.fn(async (row) => {
                 state.upserts.push(row);
-                if (state.upsertError) return { error: state.upsertError };
                 return { error: null };
               }),
               insert: vi.fn(async () => ({ error: null })),
@@ -79,7 +77,6 @@ describe("db.js sin red / con datos mock (Fase 3)", () => {
   beforeEach(() => {
     localStorage.clear();
     state.upserts = [];
-    state.upsertError = null;
     state.online = true;
     state.rateConfigRow = cfg();
   });
@@ -90,9 +87,7 @@ describe("db.js sin red / con datos mock (Fase 3)", () => {
     expect(r.source).toBe("manual");
     expect(r.forcedManual).toBe(true);
     expect(r.usd).toBe(470); // 460 + margen fijo 10
-    // v5.52.0: el EUR va SIN margen — precio tal cual lo escribió el admin
-    expect(r.eur).toBe(500);
-    expect(r.markupEur).toBe(0);
+    expect(r.eur).toBe(510); // 500 + 10
   });
 
   it("MODO MANUAL manda aunque exista una última tasa del API más vieja", async () => {
@@ -102,11 +97,11 @@ describe("db.js sin red / con datos mock (Fase 3)", () => {
     expect(r.usd).toBe(470); // NO 999+10
   });
 
-  it("sin modo manual: tasa del API guardada + margen SOLO en USD (v5.52)", async () => {
+  it("sin modo manual: tasa del API guardada + margen", async () => {
     const r = await getTodayRates();
     expect(r.source).toBe("api");
-    expect(r.usd).toBe(430); // 420 + 10
-    expect(r.eur).toBe(480); // v5.52.0: 480 crudo, sin margen
+    expect(r.usd).toBe(430);
+    expect(r.eur).toBe(490);
   });
 
   it("los valores de fábrica/en muestra no son tasa real: fallback sin inventar", async () => {
@@ -139,7 +134,7 @@ describe("db.js sin red / con datos mock (Fase 3)", () => {
     await saveRateConfig({
       markupMode: "PERCENT",
       markupUsd: 5,
-      markupEur: 0, // v5.52.0: el admin manda el margen del EUR siempre a 0
+      markupEur: 5,
       manualUsdRate: 450,
       manualEurRate: 480,
       forceManual: true,
@@ -151,13 +146,6 @@ describe("db.js sin red / con datos mock (Fase 3)", () => {
     expect(row.manual_usd_rate).toBe(450);
     expect(row).not.toHaveProperty("api_token");
     expect(row.markup_mode).toBe("PERCENT");
-    expect(row.markup_eur).toBe(0);
-  });
-
-  it("saveRateConfig falla DE VERDAD cuando Supabase rechaza el guardado (v5.52)", async () => {
-    // Antes el error se tragaba: el admin veía «guardada» y el +20 no quedaba.
-    state.upsertError = { message: "new row violates row-level security policy", code: "42501" };
-    await expect(saveRateConfig({ markupUsd: 20, markupEur: 0 })).rejects.toThrow(/row-level security/);
   });
 
   it("SIN CONEXIÓN: la última config guardada (espejo) sigue disponible", async () => {

@@ -2623,9 +2623,8 @@ export async function fetchPublishedTasa() {
 async function ratesFromTasa(tasa, config) {
   const cfg = config || await getRateConfig();
   const appliedUsd = applyMarkup(tasa.usd, cfg.markupMode, cfg.markupUsd) || tasa.usd;
-  // v5.52.0: el EUR va con el precio exacto de elToque, SIN margen (solo el USD lleva el +10/+20)
   const rawEur = tasa.eur || cfg.lastEurRate || null;
-  const appliedEur = rawEur || realManual(cfg.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
+  const appliedEur = (rawEur && applyMarkup(rawEur, cfg.markupMode, cfg.markupEur)) || realManual(cfg.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
   const t = tasa.updatedAt || Date.now();
   const row = (currency, rateUSD) => ({ id: currency, currency, rateUSD, source: "eltoque", updatedAt: t });
   return [row("USD", 1), row("MN", 1 / appliedUsd), row("EUR", appliedEur / appliedUsd), row("TRANSFERENCIA", 1 / appliedUsd)];
@@ -2662,7 +2661,7 @@ async function ensureMnRate(list) {
     const usd = applyMarkup(lastUsd || manualUsd, cfg.markupMode, cfg.markupUsd);
     if (!okRate(usd)) return (list || []).filter((r) => !isManualRow(r)); // sin tasa real: sin MN (no se cobra con una inventada)
     const rawEur = last.eur || realManual(cfg.manualEurRate, FACTORY_MANUAL.eur);
-    const eur = rawEur || usd; // v5.52.0: EUR sin margen (el +10/+20 es solo del USD)
+    const eur = (rawEur && applyMarkup(rawEur, cfg.markupMode, cfg.markupEur)) || usd;
     const t = cfg.lastSyncAt || Date.now();
     const source = lastUsd ? "api" : "manual";
     const row = (currency, rateUSD) => ({ id: currency, currency, rateUSD, source, updatedAt: t });
@@ -2688,7 +2687,7 @@ export async function getTodayRates() {
       lastSyncAt: cfg0.lastSyncAt,
       markupMode: cfg0.markupMode,
       markupUsd: cfg0.markupUsd,
-      markupEur: 0,
+      markupEur: cfg0.markupEur,
     };
   }
   // v5.37.0: si GitHub publicó una tasa más nueva que la guardada, manda esa
@@ -2697,15 +2696,14 @@ export async function getTodayRates() {
     const rawEur = tasa.eur || cfg0.lastEurRate || null;
     return {
       usd: applyMarkup(tasa.usd, cfg0.markupMode, cfg0.markupUsd),
-      // v5.52.0: EUR sin margen — precio directo de elToque (el +10/+20 es solo del USD)
-      eur: rawEur || realManual(cfg0.manualEurRate, FACTORY_MANUAL.eur) || null,
+      eur: rawEur ? applyMarkup(rawEur, cfg0.markupMode, cfg0.markupEur) : cfg0.manualEurRate,
       rawUsd: tasa.usd,
       rawEur,
       source: "api",
       lastSyncAt: tasa.updatedAt,
       markupMode: cfg0.markupMode,
       markupUsd: cfg0.markupUsd,
-      markupEur: 0,
+      markupEur: cfg0.markupEur,
     };
   }
 
@@ -2730,23 +2728,22 @@ export async function getTodayRates() {
   if (last.usd && last.eur) {
     return {
       usd: applyMarkup(last.usd, reloaded.markupMode, reloaded.markupUsd),
-      eur: last.eur, // v5.52.0: EUR sin margen (precio de elToque tal cual)
+      eur: applyMarkup(last.eur, reloaded.markupMode, reloaded.markupEur),
       rawUsd: last.usd,
       rawEur: last.eur,
       source: "api",
       lastSyncAt: reloaded.lastSyncAt,
       markupMode: reloaded.markupMode,
       markupUsd: reloaded.markupUsd,
-      markupEur: 0,
+      markupEur: reloaded.markupEur,
     };
   }
   // Fallback manual (último recurso: ni tabla ni tasa.json ni elToque).
   // v5.47.0: también con margen, igual que el resto — antes salía cruda.
-  // v5.52.0: el margen solo al USD; el EUR manual va tal cual.
   const fbUsd = realManual(reloaded.manualUsdRate, FACTORY_MANUAL.usd);
   const fbEur = realManual(reloaded.manualEurRate, FACTORY_MANUAL.eur);
   const fbUsdApplied = applyMarkup(fbUsd, reloaded.markupMode, reloaded.markupUsd);
-  const fbEurApplied = fbEur || fbUsdApplied;
+  const fbEurApplied = (fbEur && applyMarkup(fbEur, reloaded.markupMode, reloaded.markupEur)) || fbUsdApplied;
   return {
     usd: fbUsdApplied,
     eur: fbEurApplied,
@@ -2756,7 +2753,7 @@ export async function getTodayRates() {
     lastSyncAt: reloaded.lastSyncAt,
     markupMode: reloaded.markupMode,
     markupUsd: reloaded.markupUsd,
-    markupEur: 0,
+    markupEur: reloaded.markupEur,
   };
 }
 
@@ -2818,16 +2815,15 @@ export async function getRateConfig({ withToken = false } = {}) {
 export async function saveRateConfig(config) {
   const s = await sb();
   if (!s) return;
-  // v5.52.0: el error YA NO se traga — si el guardado falla (RLS, columna que
-  // falta, sin sesión admin) el admin lo VE en el toast y no cree que el +20
-  // «no se puede configurar» cuando en realidad no se guardó.
-  const { apiToken, ...rest } = config || {};
-  if ("apiToken" in (config || {})) await saveRateApiToken(apiToken);
-  const r = toRow({ ...rest, id: "default" });
-  const { error } = await s.from("rate_config").upsert(r, { onConflict: "id" });
-  if (error) {
-    console.error("saveRateConfig failed:", error);
-    throw error;
+  try {
+    // v5.32.0: el token va aparte (función solo-admin), nunca con la tabla
+    const { apiToken, ...rest } = config || {};
+    if ("apiToken" in (config || {})) await saveRateApiToken(apiToken);
+    const r = toRow({ ...rest, id: "default" });
+    const { error } = await s.from("rate_config").upsert(r, { onConflict: "id" });
+    if (error) throw error;
+  } catch (err) {
+    console.error("saveRateConfig failed:", err);
   }
 }
 // applyMarkup vive en js/rate-mode.js (import arriba) — v5.47.0
@@ -2899,8 +2895,7 @@ export async function syncRatesFromElToque() {
   await saveRateConfig(update);
 
   const appliedUsd = applyMarkup(update.lastUsdRate, config.markupMode, config.markupUsd);
-  // v5.52.0: EUR sin margen — el +10/+20 es solo del USD
-  const appliedEur = update.lastEurRate || realManual(config.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
+  const appliedEur = (update.lastEurRate && applyMarkup(update.lastEurRate, config.markupMode, config.markupEur)) || realManual(config.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
   await saveRate({ id: "USD", currency: "USD", rateUSD: 1, source, updatedAt: now });
   await saveRate({ id: "MN", currency: "MN", rateUSD: 1 / appliedUsd, source, updatedAt: now });
   await saveRate({ id: "EUR", currency: "EUR", rateUSD: appliedEur / appliedUsd, source, updatedAt: now });
@@ -2917,8 +2912,7 @@ export async function syncElToqueRates(markup) {
   const usd = result.usd;
   const eur = result.eur || usd;
   const appliedUsd = applyMarkup(usd, config.markupMode, config.markupUsd) || usd;
-  // v5.52.0: EUR sin margen — el +10/+20 es solo del USD
-  const appliedEur = result.eur || realManual(config.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
+  const appliedEur = (result.eur && applyMarkup(eur, config.markupMode, config.markupEur)) || realManual(config.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
   const now = Date.now();
   return [
     { id: "USD", currency: "USD", rateUSD: 1, source: result.source, updatedAt: now },

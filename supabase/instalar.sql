@@ -3754,22 +3754,3 @@ revoke all on function public.update_sale_date(text, timestamptz) from public, a
 grant execute on function public.update_sale_date(text, timestamptz) to authenticated;
 
 notify pgrst, 'reload schema';
-
-
--- ############################################################
--- ## v5.52.0 · Margen SOLO en USD — el EUR va con el precio de elTOQUE
--- ##
--- ## A partir de esta versión el +10 / +20 MN (o el %) se aplica SOLO al
--- ## dólar. El euro se cobra con el precio exacto que publica elTOQUE,
--- ## SIN excedente. La app ya fuerza markup_eur = 0 al guardar; este bloque
--- ## deja la base coherente (se puede ejecutar varias veces sin problema).
--- ############################################################
-
-alter table public.rate_config alter column markup_eur set default 0;
-
--- Pone a 0 el margen del EUR que hubiera guardado (venga de los valores de
--- fábrica 5/10 o de un ajuste anterior: la regla del negocio es EUR sin margen).
-update public.rate_config set markup_eur = 0 where markup_eur <> 0;
-
--- Que la API vea el cambio al momento
-notify pgrst, 'reload schema';

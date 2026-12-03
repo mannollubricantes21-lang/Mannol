@@ -123,12 +123,10 @@ export function applyMarkup(raw, mode, markup) {
   return mode === "PERCENT" ? raw * (1 + m / 100) : raw + m;
 }
 
-/** Filas de la tabla rates (cuánto vale 1 unidad en USD), como las escribe la app.
- * v5.52.0: el margen (+10/+20) es SOLO para el USD — el EUR se publica con el
- * precio exacto de elTOQUE, sin excedente. */
+/** Filas de la tabla rates (cuánto vale 1 unidad en USD), como las escribe la app. */
 export function buildRateRows({ usd, eur }, cfg, nowIso) {
   const appliedUsd = applyMarkup(usd, cfg.markup_mode, cfg.markup_usd) || Number(cfg.manual_usd_rate) || 320;
-  const appliedEur = (reasonable(eur) ? eur : Number(cfg.manual_eur_rate) || null) || appliedUsd;
+  const appliedEur = applyMarkup(eur, cfg.markup_mode, cfg.markup_eur) || Number(cfg.manual_eur_rate) || 345;
   const row = (currency, rate_usd) => ({ currency, rate_usd, source: "api", updated_at: nowIso });
   return {
     appliedUsd, appliedEur,

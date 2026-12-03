@@ -5827,13 +5827,12 @@ export function mountAdminView(container, navigateOrUser) {
           <div class="card">
             <div class="card-header"><h3 class="card-title">Margen sobre la tasa oficial</h3></div>
             <div class="card-content" style="display:flex;flex-direction:column;gap:0.75rem">
-              <!-- v5.52.0: el margen (+10 / +20 MN) es SOLO para el USD; el EUR
-                   se cobra con el precio exacto de elToque, sin excedente -->
+              <!-- v5.28.0: lo normal es sumar 10 o 20 MN por USD -->
               <div class="flex gap-2 flex-wrap items-center">
-                <span class="text-sm font-semibold">Rápido (USD):</span>
+                <span class="text-sm font-semibold">Rápido:</span>
                 <button type="button" class="btn btn-secondary btn-sm" data-markup-fixed="10">+10 MN</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-markup-fixed="20">+20 MN</button>
-                <span class="text-xs text-muted">(fijo, por cada USD; luego «Guardar»)</span>
+                <span class="text-xs text-muted">(fijo, por cada USD y EUR; luego «Guardar»)</span>
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div><label class="label label-xs">Modo</label>
@@ -5846,10 +5845,7 @@ export function mountAdminView(container, navigateOrUser) {
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div><label class="label label-xs" id="r-lblUsd">${config.markupMode === "PERCENT" ? "% sobre USD" : "MN extra por USD"}</label><input class="input" type="number" step="0.1" id="r-markupUsd" value="${config.markupUsd}" /></div>
-                <div>
-                  <label class="label label-xs">EUR</label>
-                  <div class="text-sm" style="padding:0.5rem 0.75rem;border:1px dashed var(--border);border-radius:var(--radius);background:var(--bg-soft)">Sin margen — precio directo de elToque</div>
-                </div>
+                <div><label class="label label-xs" id="r-lblEur">${config.markupMode === "PERCENT" ? "% sobre EUR" : "MN extra por EUR"}</label><input class="input" type="number" step="0.1" id="r-markupEur" value="${config.markupEur}" /></div>
               </div>
             </div>
           </div>
@@ -5897,20 +5893,10 @@ export function mountAdminView(container, navigateOrUser) {
       const syncMarkupLabels = () => {
         const pct = content.querySelector("#r-markupMode").value === "PERCENT";
         content.querySelector("#r-lblUsd").textContent = pct ? "% sobre USD" : "MN extra por USD";
+        content.querySelector("#r-lblEur").textContent = pct ? "% sobre EUR" : "MN extra por EUR";
       };
       content.querySelector("#r-markupMode").addEventListener("change", syncMarkupLabels);
-      // v5.52.0: los botones rápidos rellenan SOLO el margen del USD y marcan
-      // cuál quedó activo (antes llenaban USD y EUR y no se veía qué se puso).
-      const paintQuickMarkup = () => {
-        const v = parseFloat(content.querySelector("#r-markupUsd").value);
-        content.querySelectorAll("[data-markup-fixed]").forEach((b) => {
-          const on = v === parseFloat(b.dataset.markupFixed);
-          b.classList.toggle("btn-primary", on);
-          b.classList.toggle("btn-secondary", !on);
-        });
-      };
-      // v5.47.0: vista previa de las tasas manuales ya CON el margen aplicado.
-      // v5.52.0: el margen solo toca al USD — el EUR se muestra tal cual.
+      // v5.47.0: vista previa de las tasas manuales ya CON el margen aplicado
       const updateManualPreview = () => {
         const el = content.querySelector("#r-manualPreview");
         if (!el) return;
@@ -5921,21 +5907,17 @@ export function mountAdminView(container, navigateOrUser) {
           if (!Number.isFinite(v) || v <= 0) return "—";
           return (mode === "PERCENT" ? v * (1 + mk(mkId) / 100) : v + mk(mkId)).toFixed(2);
         };
-        const eur = parseFloat(content.querySelector("#r-manualEur").value);
-        el.innerHTML = `Con el margen actual: <strong>1 USD = ${fmt("r-manualUsd", "r-markupUsd")} MN</strong> · <strong>1 EUR = ${Number.isFinite(eur) && eur > 0 ? eur.toFixed(2) : "—"} MN</strong> (EUR sin margen)`;
+        el.innerHTML = `Con el margen actual: <strong>1 USD = ${fmt("r-manualUsd", "r-markupUsd")} MN</strong> · <strong>1 EUR = ${fmt("r-manualEur", "r-markupEur")} MN</strong>`;
       };
-      ["r-manualUsd", "r-manualEur", "r-markupUsd"].forEach((id) =>
-        content.querySelector(`#${id}`).addEventListener("input", () => { updateManualPreview(); paintQuickMarkup(); }));
+      ["r-manualUsd", "r-manualEur", "r-markupUsd", "r-markupEur"].forEach((id) =>
+        content.querySelector(`#${id}`).addEventListener("input", updateManualPreview));
       content.querySelector("#r-markupMode").addEventListener("change", updateManualPreview);
       updateManualPreview();
-      paintQuickMarkup();
       content.querySelectorAll("[data-markup-fixed]").forEach((b) => b.addEventListener("click", () => {
         content.querySelector("#r-markupMode").value = "FIXED";
         syncMarkupLabels();
-        // v5.52.0: SOLO el USD lleva margen; el EUR va siempre con el precio de elToque
         content.querySelector("#r-markupUsd").value = b.dataset.markupFixed;
-        updateManualPreview();
-        paintQuickMarkup();
+        content.querySelector("#r-markupEur").value = b.dataset.markupFixed;
       }));
       content.querySelector("#sync-now").addEventListener("click", async () => {
         syncing = true;
@@ -5964,7 +5946,7 @@ export function mountAdminView(container, navigateOrUser) {
           apiToken: content.querySelector("#r-apiToken").value || null,
           markupMode: content.querySelector("#r-markupMode").value,
           markupUsd: parseFloat(content.querySelector("#r-markupUsd").value) || 0,
-          markupEur: 0, // v5.52.0: el EUR no lleva margen (precio exacto de elToque)
+          markupEur: parseFloat(content.querySelector("#r-markupEur").value) || 0,
           manualUsdRate: sanitizeManual(content.querySelector("#r-manualUsd").value),
           manualEurRate: sanitizeManual(content.querySelector("#r-manualEur").value),
           forceManual: content.querySelector("#r-forceManual").checked,
@@ -5978,16 +5960,11 @@ export function mountAdminView(container, navigateOrUser) {
           // v5.47.0: publica ya las filas de tasas (manuales si el modo está
           // activo, del API si no) para que los equipos no esperen su refresco
           try { await syncRatesFromElToque(); } catch {}
-          // v5.52.0: verificación — se relee la config y se muestra el margen
-          // QUE QUEDÓ GUARDADO (así el +20 se confirma por escrito, o el error
-          // de guardado se ve en el toast en vez de tragarse en silencio).
-          const saved = await getRateConfig();
-          const mk = saved.markupUsd > 0 ? `${saved.markupMode === "PERCENT" ? "+" + saved.markupUsd + "%" : "+" + saved.markupUsd + " MN por USD"}` : "sin margen";
-          toast(`Configuración guardada · margen USD: ${mk} · EUR sin margen`, "success", 5000);
+          toast("Configuración guardada", "success");
           await load();
         } catch (err) {
           btn.disabled = false;
-          toast("No se pudo guardar: " + (err?.message || "error") + (err?.code ? ` (${err.code})` : ""), "error", 7000);
+          toast("No se pudo guardar: " + (err?.message || "error"), "error", 6000);
         }
       });
 

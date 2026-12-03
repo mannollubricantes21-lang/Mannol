@@ -3046,18 +3046,3 @@ body:has(.sync-banner-offline[role="status"]) .sale-offline-banner { display: no
 /* v5.36.0: mínimo de cajas por revisar */
 .wsa-check { border-color: var(--warning) !important; box-shadow: 0 0 0 3px color-mix(in oklab, var(--warning) 25%, transparent); }
 .wsa-check-hint { color: var(--warning); margin: 0.25rem 0 0; font-weight: 600; }
-
-/* ============================================================
-   v5.52.0 — Gestor a la vista: botón 👤 en la cabecera de la
-   venta y selector destacado en «Gestor, fecha y nota»
-   ============================================================ */
-.sale-gestor-btn { position: relative; flex: none; width: 2.75rem; min-width: 2.75rem; height: 2.75rem; padding: 0; }
-.sale-gestor-btn svg { width: 1.25rem; height: 1.25rem; }
-/* Punto de aviso: la venta aún no tiene gestor */
-.gestor-dot {
-  position: absolute; top: -0.1875rem; right: -0.1875rem;
-  width: 0.625rem; height: 0.625rem; border-radius: 999px;
-  background: var(--warning); border: 2px solid var(--bg-elevated);
-}
-/* Botón grande para elegir el gestor dentro de «Gestor, fecha y nota» */
-.manager-pick-btn { min-height: 2.75rem; padding: 0.5rem 0.75rem; }

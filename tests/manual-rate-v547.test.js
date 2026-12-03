@@ -41,10 +41,10 @@ describe("rate-mode: helpers puros", () => {
     expect(manualOverrideActive(undefined)).toBe(false);
   });
 
-  it("computeManualUsdEur: margen fijo SOLO al USD — el EUR va crudo (v5.52)", () => {
+  it("computeManualUsdEur: margen fijo aplicado a USD y EUR", () => {
     const r = computeManualUsdEur({ forceManual: true, manualUsdRate: 420, manualEurRate: 450, markupMode: "FIXED", markupUsd: 10, markupEur: 10 });
     expect(r.usd).toBe(430);
-    expect(r.eur).toBe(450); // v5.52.0: 450 sin margen (antes 460 = 450 + 10)
+    expect(r.eur).toBe(460);
     expect(r.rawUsd).toBe(420);
     expect(r.rawEur).toBe(450);
   });
@@ -52,7 +52,7 @@ describe("rate-mode: helpers puros", () => {
   it("computeManualUsdEur: margen porcentual y EUR sin valor cae al USD", () => {
     const r = computeManualUsdEur({ forceManual: true, manualUsdRate: 400, manualEurRate: null, markupMode: "PERCENT", markupUsd: 10, markupEur: 10 });
     expect(r.usd).toBeCloseTo(440);
-    expect(r.eur).toBeCloseTo(440); // sin EUR manual: cae al USD (con su margen)
+    expect(r.eur).toBeCloseTo(440);
   });
 
   it("computeManualUsdEur: null fuera del modo manual o sin tasa real", () => {

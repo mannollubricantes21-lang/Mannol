@@ -292,9 +292,9 @@ export const DEMO_RATE_CONFIG = {
   id: "default",
   apiUrl: "https://api.eltoque.com/v1/currency/rates",
   apiToken: null,
-  markupMode: "FIXED",   // v5.28.0: +10 MN por USD (o +20) · v5.52.0: SOLO USD
+  markupMode: "FIXED",   // v5.28.0: +10 MN por USD (o +20)
   markupUsd: 10,
-  markupEur: 0, // v5.52.0: el EUR va con el precio de elToque sin excedente
+  markupEur: 10,
   manualUsdRate: 320,
   manualEurRate: 345,
   forceManual: false, // v5.47.0: el modo manual (usar estas tasas siempre) apagado de fábrica
@@ -314,5 +314,5 @@ export const DEMO_TODAY_RATES = {
   lastSyncAt: Date.now() - 3600000,
   markupMode: "PERCENT",
   markupUsd: 5,
-  markupEur: 0,
+  markupEur: 5,
 };

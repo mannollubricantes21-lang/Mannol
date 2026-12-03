@@ -1,44 +1,5 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
-## v5.52.0 — Gestor a la vista, «Editar venta» y margen SOLO en USD
-
-- **Gestor en la venta (Ventas):**
-  - Botón con forma de persona 👤 en la cabecera de «Nueva venta», a la derecha
-    del título (y de la flecha «Volver»). Un toque abre el selector de gestor.
-    Mientras la venta no tenga gestor, el botón muestra un punto naranja de aviso.
-  - Dentro de «Gestor, fecha y nota», el antiguo desplegable discreto se cambia
-    por un botón grande del color principal (verde) que muestra el gestor elegido
-    (o «Elegir gestor…») y abre el MISMO selector: lista con nombre, código y
-    teléfono, el elegido marcado con ✓ y la opción «— Sin gestor —».
-- **Historial → «Editar venta» (antes «Vender de nuevo»):** al tocarla la venta
-  se abre en Ventas lista para EDITAR: añadir más productos (catálogo, búsqueda
-  o escáner), quitar los que estén mal, cambiar cantidades y volver a cobrar.
-  - Se arrastra el GESTOR de la venta original; si la venta no lo llevaba, el
-    aviso lo dice y el botón 👤 de la cabecera lo deja elegir en un toque.
-  - Se conservan la FECHA y la NOTA de la venta original (editables).
-  - Las ventas MAYORISTAS ahora también se pueden editar: se carga el producto
-    y las cajas originales con el precio por caja de HOY (antes el botón ni
-    aparecía para esas ventas).
-  - Los precios se recalculan al día (como antes) y se avisa si un producto ya
-    no existe o ya no se vende por caja en ese almacén.
-- **Tasas: el margen (+10 / +20 MN, o %) es SOLO para el USD:**
-  - El EUR se cobra con el precio EXACTO que publica elTOQUE, sin excedente.
-    El campo «MN extra por EUR» desaparece de Admin → Tasas y queda una nota:
-    «Sin margen — precio directo de elToque».
-  - Los botones rápidos «+10 MN» / «+20 MN» rellenan SOLO el margen del USD y
-    quedan marcados en verde para que se VEA cuál quedó elegido.
-  - Aplicado en TODAS las vías: el modo manual (Admin → Tasas), la tasa leída
-    de tasa.json (GitHub), el trabajo programado que publica a Supabase y los
-    respaldos de último recurso.
-  - **Guardado que se puede confiar:** si «Guardar configuración» falla (permiso,
-    sesión, base de datos), el error ahora SALE en el toast — antes se tragaba
-    en silencio y parecía que el +20 «no se podía configurar». Al guardar bien,
-    el toast confirma por escrito: «margen USD: +20 MN por USD · EUR sin margen».
-- **Base de datos (`supabase/instalar.sql`):** nuevo bloque v5.52.0 (re-ejecutable)
-  que deja `rate_config.markup_eur` a 0 (por defecto y en las filas guardadas).
-  No hace falta ejecutarlo para que la app funcione — la regla vive en la app —,
-  pero deja la base coherente.
-
 ## Sin publicar — Inventario por marca, miniaturas y «Copiar stock»
 
 - **Almacén → Inventario → Stock:** la lista se separa por marca (MANNOL primero,

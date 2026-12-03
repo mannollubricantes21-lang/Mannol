@@ -344,7 +344,7 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
         <div class="detail-share" style="display:flex;gap:0.375rem;flex-wrap:wrap;width:100%">
           <button class="btn btn-whatsapp btn-sm" type="button" data-detail-action="wa">${icon("whatsapp", 14)} WhatsApp</button>
           <button class="btn btn-outline btn-sm" type="button" data-detail-action="copy">${icon("copy", 14)} Copiar ticket</button>
-          ${canSell && (sale.items || []).length ? `<button class="btn btn-outline btn-sm" type="button" data-detail-action="again">${icon("pencil", 14)} Editar venta</button>` : ''}
+          ${canSell && cartFromSale(sale).length ? `<button class="btn btn-outline btn-sm" type="button" data-detail-action="again">${icon("cart", 14)} Vender de nuevo</button>` : ''}
         </div>
         ${canChangeStatus && !sale.pendingSync && sale.status === 'PENDIENTE' ? `<button class="btn btn-primary" type="button" data-detail-action="complete">${icon("check", 14)} Completar</button>` : ''}
         ${canChangeStatus && !sale.pendingSync && sale.status === 'COMPLETADA' ? `<button class="btn btn-outline text-danger" type="button" data-detail-action="cancel">${icon("ban", 14)} Cancelar venta</button>` : ''}
@@ -380,33 +380,14 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
     });
   }
 
-  // v5.21.0: carga los productos de la venta en el carrito y abre Ventas.
-  // v5.52.0: «Editar venta» de verdad — al llegar a Ventas se puede AÑADIR más
-  // productos, QUITAR los que estén mal, cambiar cantidades, y se conservan el
-  // gestor (o se elige con el botón 👤 si la venta no lo llevó), la fecha y la
-  // nota. Las ventas por caja también se pueden editar (producto y cajas).
+  // v5.21.0: carga los productos de la venta en el carrito y abre Ventas
   function sellAgain(sale) {
-    const retail = cartFromSale(sale);
-    const wholesaleItem = sale.saleType === "WHOLESALE" ? (sale.items || []).find((i) => i && i.isWholesale) : null;
-    if (!warehouse) return;
-    if (!retail.length && !wholesaleItem) {
-      toast("Esta venta no tiene productos que se puedan cargar", "warning");
-      return;
-    }
+    const items = cartFromSale(sale);
+    if (!items.length || !warehouse) return;
     const key = `mannol-cart-draft-${warehouse.id}`;
-    const pad = (n) => String(n).padStart(2, "0");
-    const d = new Date(sale.createdAt);
-    const saleDateKey = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     const go = () => {
       try {
-        localStorage.setItem(key, JSON.stringify({
-          ts: Date.now(), cart: retail, note: sale.note || "", reprice: true, fromCode: sale.code,
-          // v5.52.0: gestor, fecha y modo mayorista de la venta original
-          managerId: sale.managerId || "", managerName: sale.managerName || "", managerCode: sale.managerCode || "",
-          saleDate: saleDateKey,
-          saleType: wholesaleItem ? "WHOLESALE" : "RETAIL",
-          wholesale: wholesaleItem ? { productId: wholesaleItem.productId, boxes: Math.max(1, Math.floor(Number(wholesaleItem.boxes) || 1)) } : null,
-        }));
+        localStorage.setItem(key, JSON.stringify({ ts: Date.now(), cart: items, note: "", reprice: true, fromCode: sale.code }));
       } catch {
         toast("No se pudo preparar la venta", "error");
         return;
