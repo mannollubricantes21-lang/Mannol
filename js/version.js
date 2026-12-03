@@ -12,7 +12,7 @@
 // sin depender de la fecha del build. Local vale "dev".
 // =====================================================
 
-export const APP_VERSION = "5.52.1";
+export const APP_VERSION = "5.52.2";
 export const APP_BUILD = "2026-12-03";
 export const APP_HASH = "dev";
 export const APP_LABEL = `MANNOL POS v${APP_VERSION} · build ${APP_BUILD}`;
