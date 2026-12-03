@@ -82,6 +82,9 @@ export function mountSalesView(container, navigate) {
   // la app (antes una venta a medias se perdía). Solo menudeo, 12 h de vida.
   const DRAFT_TTL_MS = 12 * 3600 * 1000;
   let pendingReprice = false;
+  // v5.52.0: «Vender de nuevo» puede traer una venta por caja del historial;
+  // se restaura cuando llegan los productos (producto, cajas y precio de HOY).
+  let pendingWholesaleFromSale = null;
   let extrasOpen = false; // v5.23.0: «Gestor y nota» desplegado
   // v5.27.0 (teléfono): la venta en dos pasos — 1) armar el carrito, 2) cobrar
   let payStep = false;
@@ -91,21 +94,42 @@ export function mountSalesView(container, navigate) {
   function saveDraft() {
     if (!draftKey) return;
     try {
-      if (saleType !== "RETAIL" || (cart.length === 0 && !note)) localStorage.removeItem(draftKey);
+      // v5.52.0: la venta por caja cargada del historial también se conserva
+      // (llega sin carrito: el producto y las cajas se restauran al llegar los datos)
+      if (saleType !== "RETAIL" || (cart.length === 0 && !note && !pendingWholesaleFromSale)) localStorage.removeItem(draftKey);
       else localStorage.setItem(draftKey, JSON.stringify({ ts: Date.now(), cart, note }));
     } catch {}
   }
   if (draftKey) {
     try {
       const d = JSON.parse(localStorage.getItem(draftKey) || "null");
+      // v5.52.0: un borrador de venta por caja cargada del historial llega sin
+      // carrito (el mayorista va aparte) — también es válido.
       const valid = d && Array.isArray(d.cart) && Date.now() - (d.ts || 0) < DRAFT_TTL_MS &&
-        d.cart.every((i) => i && i.productId && Number(i.quantity) > 0 && Number.isFinite(Number(i.unitPrice)));
+        d.cart.every((i) => i && i.productId && Number(i.quantity) > 0 && Number.isFinite(Number(i.unitPrice))) &&
+        (d.cart.length > 0 || (d.saleType === "WHOLESALE" && d.wholesale?.productId));
       if (valid && d.cart.length > 0) {
         cart = d.cart.map((i) => ({ ...i, quantity: Number(i.quantity), unitPrice: Number(i.unitPrice), subtotal: Number(i.quantity) * Number(i.unitPrice) }));
         note = typeof d.note === "string" ? d.note : "";
         // v5.21.0: «Vender de nuevo» desde el Historial → precios de HOY
         pendingReprice = !!d.reprice;
-        setTimeout(() => toast(d.reprice ? `Productos de la venta ${d.fromCode || ""} cargados: revisa y cobra` : "Se recuperó la venta que tenías a medias", "info", 3500), 400);
+        // v5.52.0: la venta cargada del historial es EDITABLE de verdad — trae
+        // gestor, fecha y (si era por caja) el producto y las cajas originales.
+        // Si la venta no tenía gestor, se avisa: se elige con el botón 👤 de la cabecera.
+        if (d.managerId) {
+          selectedManager = { id: d.managerId, name: d.managerName || "", code: d.managerCode || "" };
+          selectedManagerCode = selectedManager.code || "";
+        }
+        if (d.saleDate && /^\d{4}-\d{2}-\d{2}$/.test(d.saleDate)) saleDate = d.saleDate;
+        if (d.saleType === "WHOLESALE" && d.wholesale?.productId) {
+          pendingWholesaleFromSale = { productId: d.wholesale.productId, boxes: Math.max(1, Math.floor(Number(d.wholesale.boxes) || 1)) };
+        }
+        setTimeout(() => toast(
+          d.reprice
+            ? `Productos de la venta ${d.fromCode || ""} cargados: puedes añadir, quitar o cambiar cantidades${!selectedManager ? " · la venta no tenía gestor: elígelo con el botón de arriba" : ""}`
+            : "Se recuperó la venta que tenías a medias",
+          "info", 4500,
+        ), 400);
       } else if (d) localStorage.removeItem(draftKey);
     } catch {}
   }
@@ -349,6 +373,20 @@ export function mountSalesView(container, navigate) {
           vendorCommissionCurrency: p.vendorCommissionCurrency ?? "MN", ownVendorCommission: !!p.ownVendorCommission,
         };
       });
+      // v5.52.0: la venta por caja cargada del historial se restaura con el
+      // producto y las cajas originales; el precio sale del producto de HOY.
+      if (pendingWholesaleFromSale) {
+        const p = products.find((x) => x.id === pendingWholesaleFromSale.productId);
+        const whId = store.getState().currentWarehouse?.id || null;
+        if (p && p.active !== false && wholesaleAvailableIn(p, whId)) {
+          saleType = "WHOLESALE";
+          wholesaleProduct = p;
+          wholesaleBoxes = Math.max(wholesaleMinBoxes(p), pendingWholesaleFromSale.boxes);
+        } else {
+          setTimeout(() => toast("El producto por caja de esa venta ya no está disponible en este almacén", "warning", 5000), 300);
+        }
+        pendingWholesaleFromSale = null;
+      }
       setTimeout(() => { if (container.isConnected) render(); }, 0);
     }
     refreshLiveData();
@@ -443,6 +481,13 @@ export function mountSalesView(container, navigate) {
           <button type="button" class="btn btn-secondary btn-icon sale-back" id="sales-back-btn" aria-label="Volver" title="Volver">${icon("arrowLeft", 18)}</button>
           <button type="button" class="btn btn-secondary btn-icon sale-back-cart" id="sale-back-cart" aria-label="Volver a los productos" title="Volver a los productos">${icon("arrowLeft", 18)}</button>
           <h1 class="sale-title">${payStep && hasCheckoutItems() ? "Cobrar" : "Nueva venta"} <span class="sale-title-wh">${esc(wh.name)}</span></h1>
+          <!-- v5.52.0: botón de gestor en la cabecera (a la derecha del título):
+               un toque abre el selector; el punto avisa cuando aún no hay gestor -->
+          <button type="button" class="btn btn-primary btn-icon sale-gestor-btn" data-open-manager
+            aria-label="${selectedManager ? `Gestor: ${esc(selectedManager.name)}. Tocar para cambiar` : "Elegir gestor"}"
+            title="${selectedManager ? `Gestor: ${esc(selectedManager.name)}${selectedManager.code ? ` (${esc(selectedManager.code)})` : ""} — tocar para cambiar` : "Elegir gestor"}">
+            ${icon("users", 18)}${selectedManager ? "" : `<span class="gestor-dot" aria-hidden="true"></span>`}
+          </button>
           <div class="flex items-center gap-2" data-header-badges></div>
         </div>
 
@@ -545,9 +590,20 @@ export function mountSalesView(container, navigate) {
           <div style="display:flex;flex-direction:column;gap:0.75rem;padding-top:0.625rem">
             ${`
             <div>
-              <label class="label" for="manager-code">Gestor que refirió</label>
-              <select class="select" id="manager-code">${managerOptionsHtml()}</select>
-              ${selectedManager ? `<p class="text-xs text-muted mt-1">${esc(selectedManager.name)}${selectedManager.code ? ` · Código: ${esc(selectedManager.code)}` : ''}${selectedManager.phone ? ` · ${esc(selectedManager.phone)}` : ''}</p>` : ''}
+              <!-- v5.52.0: elegir gestor con un botón grande del color principal
+                   (antes un desplegable discreto). Abre el mismo selector que el
+                   botón 👤 de la cabecera. -->
+              <div class="label">Gestor que refirió</div>
+              <button type="button" class="btn btn-primary manager-pick-btn" data-open-manager
+                aria-label="${selectedManager ? `Gestor: ${esc(selectedManager.name)}. Tocar para cambiar` : "Elegir gestor"}"
+                style="width:100%;justify-content:flex-start;gap:0.625rem">
+                ${icon("users", 18)}
+                <span style="flex:1;min-width:0;text-align:left;font-size:1rem">
+                  ${selectedManager ? `${esc(selectedManager.name)}${selectedManager.code ? ` (${esc(selectedManager.code)})` : ""}` : "Elegir gestor…"}
+                </span>
+                ${selectedManager ? icon("check", 16) : icon("chevronDown", 16)}
+              </button>
+              ${selectedManager ? `<p class="text-xs text-muted mt-1">${esc(selectedManager.name)}${selectedManager.code ? ` · Código: ${esc(selectedManager.code)}` : ''}${selectedManager.phone ? ` · ${esc(selectedManager.phone)}` : ''}</p>` : `<p class="text-xs text-muted mt-1">Opcional: elige el gestor que refirió esta venta.</p>`}
             </div>`}
             <div>
               <label class="label flex items-center gap-1" for="sale-date-input">${icon("calendar", 14)} Fecha de la venta</label>
@@ -683,9 +739,23 @@ export function mountSalesView(container, navigate) {
   // no pierde el foco. render() sigue completo para cambios estructurales
   // (carrito, modo de pago, cambio de pestaña).
 
-  function managerOptionsHtml() {
-    return `<option value="">— Sin gestor —</option>` +
-      managers.filter((m) => m.active !== false).sort((a, b) => (a.name || "").localeCompare(b.name || "")).map((m) => `<option value="${esc(m.id)}" ${selectedManager?.id === m.id ? 'selected' : ''}>${esc(m.name)}${m.code ? ` (${esc(m.code)})` : ''}</option>`).join("");
+  // v5.52.0: el gestor ya no va en un desplegable sino en un botón destacado;
+  // cuando la lista de gestores llega tarde (o cambia) se repinta SOLO el botón.
+  function managerButtonHtml() {
+    const sel = managers.find((m) => m.id === selectedManager?.id) || null;
+    const current = sel || (selectedManager?.id ? selectedManager : null); // la venta cargada puede traer uno aún no listado
+    return `
+      ${icon("users", 18)}
+      <span style="flex:1;min-width:0;text-align:left;font-size:1rem">
+        ${current ? `${esc(current.name)}${current.code ? ` (${esc(current.code)})` : ""}` : "Elegir gestor…"}
+      </span>
+      ${current ? icon("check", 16) : icon("chevronDown", 16)}
+    `;
+  }
+
+  function paintManagerSelect() {
+    const btn = container.querySelector(".manager-pick-btn");
+    if (btn) btn.innerHTML = managerButtonHtml(); // el nodo se conserva: el listener sigue
   }
 
   function cardOptionsHtml() {
@@ -693,14 +763,42 @@ export function mountSalesView(container, navigate) {
       cards.map((c) => `<option value="${esc(c.id)}" ${selectedCardId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(c.bank || '')} · ${esc(c.last4 || String(c.number || '').slice(-4))}</option>`).join("");
   }
 
-  function paintManagerSelect() {
-    const sel = container.querySelector("#manager-code");
-    if (sel) sel.innerHTML = managerOptionsHtml(); // el nodo se conserva: el listener sigue
-  }
-
   function paintCardSelect() {
     const sel = container.querySelector("#card-select");
     if (sel) sel.innerHTML = cardOptionsHtml();
+  }
+
+  // v5.52.0: selector de gestor en una ventana — el mismo listado que tenía el
+  // desplegable, con el elegido marcado y el teléfono a la vista. Un toque y queda.
+  function openManagerPicker() {
+    const list = managers.filter((m) => m.active !== false).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    const close = showModal({
+      title: `${icon("users", 16)} Elegir gestor`,
+      body: `
+        <div style="display:flex;flex-direction:column;gap:0.375rem">
+          <button type="button" class="btn ${selectedManager ? "btn-outline" : "btn-primary"} btn-sm mg-opt" data-mg-id="" style="justify-content:flex-start;gap:0.5rem">
+            <span style="flex:1;min-width:0;text-align:left">— Sin gestor —</span>
+            ${selectedManager ? "" : icon("check", 14)}
+          </button>
+          ${list.map((m) => `
+            <button type="button" class="btn ${selectedManager?.id === m.id ? "btn-primary" : "btn-outline"} btn-sm mg-opt" data-mg-id="${esc(m.id)}" style="justify-content:flex-start;gap:0.5rem">
+              <span style="flex:1;min-width:0;text-align:left">${esc(m.name)}${m.code ? ` <span class="text-muted">(${esc(m.code)})</span>` : ""}</span>
+              ${m.phone ? `<span class="text-xs text-muted" style="flex:none">${esc(m.phone)}</span>` : ""}
+              ${selectedManager?.id === m.id ? icon("check", 14) : ""}
+            </button>`).join("")}
+          ${list.length === 0 ? `<p class="text-sm text-muted" style="margin:0.25rem 0 0">No hay gestores activos todavía. El admin los crea en Admin → Gestores.</p>` : ""}
+        </div>
+      `,
+      footer: `<button class="btn btn-outline" id="mg-cancel">Cerrar</button>`,
+    });
+    document.querySelector("#mg-cancel")?.addEventListener("click", close);
+    document.querySelectorAll(".mg-opt").forEach((b) => b.addEventListener("click", () => {
+      const id = b.dataset.mgId;
+      selectedManager = id ? managers.find((m) => m.id === id) || null : null;
+      selectedManagerCode = selectedManager?.code || "";
+      close();
+      render();
+    }));
   }
 
   function paintHeaderBadges() {
@@ -1079,16 +1177,9 @@ export function mountSalesView(container, navigate) {
       render();
     });
 
-    // Gestor (desplegable con nombres)
-    const managerSelect = container.querySelector("#manager-code");
-    if (managerSelect) {
-      managerSelect.addEventListener("change", (e) => {
-        const val = e.target.value;
-        selectedManager = val ? managers.find((m) => m.id === val) || null : null;
-        selectedManagerCode = selectedManager?.code || "";
-        render();
-      });
-    }
+    // v5.52.0: gestor — el botón destacado (cabecera y «Gestor, fecha y nota»)
+    // abre el selector. El antiguo desplegable #manager-code ya no existe.
+    container.querySelectorAll("[data-open-manager]").forEach((btn) => btn.addEventListener("click", openManagerPicker));
 
     // Abrir catálogo
     const openCatalogBtn = container.querySelector("#open-catalog-btn");

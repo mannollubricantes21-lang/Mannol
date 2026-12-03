@@ -14,11 +14,11 @@ describe("tasa elTOQUE (GitHub Actions, v5.34)", () => {
     const html = `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(next)}</script></html>`;
     expect(parseElToqueHtml(html)).toEqual({ usd: 480, eur: 530 });
   });
-  it("aplica el margen fijo (+10) y arma las filas de rates", () => {
+  it("aplica el margen fijo (+10) SOLO al USD; el EUR va con el precio de elTOQUE (v5.52)", () => {
     const { rows, appliedUsd } = buildRateRows({ usd: 470, eur: 520 }, { markup_mode: "FIXED", markup_usd: 10, markup_eur: 10 }, "t");
     expect(appliedUsd).toBe(480);
     expect(rows.find((r) => r.currency === "MN").rate_usd).toBeCloseTo(1 / 480);
-    expect(rows.find((r) => r.currency === "EUR").rate_usd).toBeCloseTo(530 / 480);
+    expect(rows.find((r) => r.currency === "EUR").rate_usd).toBeCloseTo(520 / 480); // v5.52.0: 520 crudo (antes 530)
   });
   it("solo avisa si cambia el número entero", () => {
     expect(changed(470.2, 470.4)).toBe(false);

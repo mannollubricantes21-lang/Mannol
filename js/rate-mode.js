@@ -12,6 +12,10 @@
 //    vacío o con 320 equivale a «sin tasa manual».
 //  · El margen de Admin → Tasas (+10/+20 MN o %) se aplica IGUAL sobre la
 //    tasa manual que sobre la del API — así el negocio no deja de ganar.
+//
+// v5.52.0: el margen es SOLO para el USD. El EUR se cobra con el precio
+// exacto que publica elToque (o el escrito a mano), SIN excedente: el campo
+// markup_eur queda a 0 y se ignora en todo el cálculo.
 // =====================================================
 
 /** Aplica el margen configurado a una tasa cruda. null si la tasa no vale. */
@@ -45,6 +49,7 @@ export function manualOverrideActive(cfg) {
 /**
  * Tasas manuales VIGENTES ya con margen aplicado (para cobrar y para mostrar).
  * null si no hay una tasa USD manual real — el que llama usa el flujo normal.
+ * v5.52.0: el margen solo toca al USD; el EUR va crudo (sin excedente).
  * @returns {{usd:number, eur:number, rawUsd:number, rawEur:number|null}|null}
  */
 export function computeManualUsdEur(cfg) {
@@ -53,6 +58,6 @@ export function computeManualUsdEur(cfg) {
   const rawEur = realManual(cfg.manualEurRate, FACTORY_MANUAL.eur);
   const usd = applyMarkup(rawUsd, cfg.markupMode, cfg.markupUsd);
   if (!usd) return null;
-  const eur = (rawEur && applyMarkup(rawEur, cfg.markupMode, cfg.markupEur)) || usd;
+  const eur = rawEur || usd; // v5.52.0: EUR sin margen; si no hay EUR manual, cae al USD
   return { usd, eur, rawUsd, rawEur };
 }

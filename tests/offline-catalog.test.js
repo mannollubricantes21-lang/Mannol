@@ -80,7 +80,8 @@ describe("v5.37: tasa publicada por GitHub (tasa.json)", () => {
     };
     try {
       const t = await getTodayRates();
-      expect(t).toMatchObject({ rawUsd: 500, usd: 510, rawEur: 550, eur: 560 });
+      // v5.52.0: margen +10 SOLO al USD (500→510); el EUR va crudo (550)
+      expect(t).toMatchObject({ rawUsd: 500, usd: 510, rawEur: 550, eur: 550 });
       const rates = await first(subscribeRates);
       expect(rates.find((r) => r.currency === "MN").rateUSD).toBeCloseTo(1 / 510);
       // sin red: la última tasa.json leída
