@@ -2841,14 +2841,16 @@ html[data-font-scale] body { font-size: 1rem; }
 .sale-products .top-sellers { margin-top: 0; }
 /* Catálogo | Escanear, mitad y mitad */
 .sp-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.625rem; }
-.sp-actions.has-scan { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sp-actions.has-scan { grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); }
 .sp-actions .btn { width: 100%; }
-.sp-actions.has-scan .sp-catalog-btn, .sp-scan-btn {
+.sp-actions.has-scan .sp-catalog-btn, .sp-scan-btn, .sp-gestor-btn {
   flex-direction: column; justify-content: center !important; gap: 0.25rem;
   min-height: 4.75rem; padding: 0.5rem; white-space: normal; text-align: center; line-height: 1.15;
 }
-.sp-actions.has-scan .sp-catalog-btn > span:first-child { flex-direction: column; gap: 0.25rem; }
-.sp-actions.has-scan .sp-catalog-n { font-size: 0.75rem; padding: 0.0625rem 0.5rem; }
+.sp-actions.has-scan .sp-catalog-btn > span:first-child, .sp-gestor-btn > span:first-child { flex-direction: column; gap: 0.25rem; }
+.sp-actions.has-scan .sp-catalog-n, .sp-gestor-n { font-size: 0.75rem; padding: 0.0625rem 0.5rem; }
+.sp-gestor-btn .sp-catalog-n { background: transparent; border-color: rgb(255 255 255 / 0.4); color: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-gestor-btn svg { width: 1.625rem; height: 1.625rem; }
 .sp-scan-btn svg { width: 1.625rem; height: 1.625rem; }
 
 /* v5.50.0: diálogo «¿Cuántas unidades?» tras la lectura del escáner de venta.
@@ -3051,15 +3053,6 @@ body:has(.sync-banner-offline[role="status"]) .sale-offline-banner { display: no
    v5.52.0 — Gestor con botones + Editar venta
    Todo usa var(--primary): el color que se elige en Apariencia.
    ===================================================== */
-.sale-gestor-btn {
-  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
-  min-width: 2.75rem; height: 2.75rem; padding: 0 0.75rem; border-radius: 999px;
-  box-shadow: var(--shadow-primary);
-}
-.sale-gestor-btn.has-gestor { padding: 0 0.9rem 0 0.7rem; }
-.sale-gestor-name { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: 0.875rem; }
-@media (max-width: 380px) { .sale-gestor-name { max-width: 4.5rem; } }
-
 .gestor-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .gestor-chip {
   position: relative; display: inline-flex; align-items: center; gap: 0.4rem;

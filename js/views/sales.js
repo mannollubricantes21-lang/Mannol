@@ -18,7 +18,7 @@ import { buildCatalogFacets, filterCatalog, NO_CATEGORY, sortOutOfStockLast } fr
 import { roundCents, rateUSD, usdToNative, summarizeMultiPayment, billPresetsFor, normalizePaymentPreference, applyMnSurcharge, mixRestInMN } from "../payment-utils.js";
 import { getDataAgeMs, formatDataAge } from "../data-freshness.js"; // v5.17: «stock de hace X min»
 import { rateAgeMs, rateAgeChipHtml } from "../rate-age.js"; // v5.45.0: edad de la tasa
-import { managerChipsHtml, bindManagerChips, openManagerPicker, managerShortName } from "./manager-picker.js"; // v5.52.0: gestor con botones
+import { openManagerPicker, managerShortName } from "./manager-picker.js"; // v5.52.0: gestor con botones
 
 const CURRENCY_META = {
   USD: { icon: "$", label: "Efectivo", sublabel: "Dólar", color: "var(--accent-usd)" },
@@ -419,12 +419,6 @@ export function mountSalesView(container, navigate) {
           <button type="button" class="btn btn-secondary btn-icon sale-back-cart" id="sale-back-cart" aria-label="Volver a los productos" title="Volver a los productos">${icon("arrowLeft", 18)}</button>
           <h1 class="sale-title">${payStep && hasCheckoutItems() ? "Cobrar" : "Nueva venta"} <span class="sale-title-wh">${esc(wh.name)}</span></h1>
           <div class="flex items-center gap-2" data-header-badges></div>
-          <!-- v5.52.0: gestor a un toque (botón con forma de persona, color principal de la app) -->
-          <button type="button" class="btn btn-primary sale-gestor-btn${selectedManager ? " has-gestor" : ""}" id="sale-gestor-btn"
-            aria-label="${selectedManager ? `Gestor: ${esc(selectedManager.name)}. Cambiar` : "Elegir gestor"}"
-            title="${selectedManager ? `Gestor: ${esc(selectedManager.name)}` : "Elegir gestor"}">
-            ${icon("user", 20)}${selectedManager ? `<span class="sale-gestor-name">${esc(managerShortName(selectedManager))}</span>` : ""}
-          </button>
         </div>
 
         ${!isOnline ? `
@@ -454,7 +448,7 @@ export function mountSalesView(container, navigate) {
           </button>
         </div>
 
-        ${saleType === "WHOLESALE" ? `<div class="sale-cart-part">${renderWholesaleSection()}</div>` : `
+        ${saleType === "WHOLESALE" ? `<div class="sale-cart-part"><div class="sp-actions" style="margin-bottom:0.75rem">${gestorCardHtml()}</div>${renderWholesaleSection()}</div>` : `
         <div class="sale-cart-part sale-retail">
           <!-- v5.27.0: catálogo (botón de color), búsqueda rápida y más vendidos -->
           <section class="card sale-products" aria-label="Productos">
@@ -463,12 +457,13 @@ export function mountSalesView(container, navigate) {
             </div>
             <div class="sp-body">
               <!-- v5.27.0: catálogo y escáner, mitad y mitad -->
-              <div class="sp-actions ${canUseCamera() ? "has-scan" : ""}">
+              <div class="sp-actions has-scan" style="--n:${canUseCamera() ? 3 : 2}">
               <button type="button" class="btn btn-primary btn-lg sp-catalog-btn" id="open-catalog-btn">
                 <span class="flex items-center gap-2">${icon("boxes", 22)} Abrir catálogo</span>
                 <span class="sp-catalog-n" data-catalog-badge>${products.filter((p) => getStockQty(p.id) > 0).length} disponibles</span>
               </button>
                 ${canUseCamera() ? `<button type="button" class="btn btn-primary btn-lg sp-scan-btn" id="scan-sale-btn" aria-label="Escanear código de barras">${icon("scan", 22)} Escanear</button>` : ""}
+                ${gestorCardHtml()}
               </div>
           <div style="position:relative">
             <span style="position:absolute;left:0.75rem;top:50%;transform:translateY(-50%);color:var(--text-muted)">${icon("search", 14)}</span>
@@ -517,19 +512,13 @@ export function mountSalesView(container, navigate) {
         </div>
         `}
 
-        <!-- v5.23.0: opcionales plegados (gestor en menudeo + nota) para no distraer -->
+        <!-- v5.23.0: opcionales plegados (fecha + nota) para no distraer · v5.52.0: el gestor ahora es la tarjeta «Gestor» de arriba -->
         <details class="sale-extras sale-cart-part" data-sale-extras ${extrasOpen || note || saleDate ? "open" : ""}>
           <summary>
-            <span class="flex items-center gap-1">${icon("users", 14)} Gestor, fecha y nota <span class="text-muted" style="font-weight:500">(opcional)</span></span>
-            <span class="sale-extras-sum">${[saleDate ? `📅 ${esc(saleDate)}` : "", selectedManager ? esc(selectedManager.name) : "", note ? "con nota" : ""].filter(Boolean).join(" · ")}</span>
+            <span class="flex items-center gap-1">${icon("calendar", 14)} Fecha y nota <span class="text-muted" style="font-weight:500">(opcional)</span></span>
+            <span class="sale-extras-sum">${[saleDate ? `📅 ${esc(saleDate)}` : "", note ? "con nota" : ""].filter(Boolean).join(" · ")}</span>
           </summary>
           <div style="display:flex;flex-direction:column;gap:0.75rem;padding-top:0.625rem">
-            ${`
-            <div>
-              <label class="label">Gestor que refirió</label>
-              <div id="manager-chips">${managerChipsHtml(managers, selectedManager?.id)}</div>
-              ${selectedManager ? `<p class="text-xs text-muted mt-1">${esc(selectedManager.name)}${selectedManager.code ? ` · Código: ${esc(selectedManager.code)}` : ''}${selectedManager.phone ? ` · ${esc(selectedManager.phone)}` : ''}</p>` : ''}
-            </div>`}
             <div>
               <label class="label flex items-center gap-1" for="sale-date-input">${icon("calendar", 14)} Fecha de la venta</label>
               <div style="display:flex;gap:0.5rem;align-items:center">
@@ -669,13 +658,7 @@ export function mountSalesView(container, navigate) {
     render();
   }
 
-  function paintManagerSelect() {
-    const box = container.querySelector("#manager-chips");
-    if (box) {
-      box.innerHTML = managerChipsHtml(managers, selectedManager?.id);
-      bindManagerChips(box, pickManager);
-    }
-  }
+  function paintManagerSelect() { /* el gestor se elige con la tarjeta «Gestor»; no hay lista que repintar */ }
 
   function paintCardSelect() {
     const sel = container.querySelector("#card-select");
@@ -909,6 +892,16 @@ export function mountSalesView(container, navigate) {
   }
 
   // ===== Sección Mayorista =====
+  // v5.52.0: tarjeta «Gestor» con el mismo estilo que Catálogo y Escanear
+  // (color principal de la app). Muestra el gestor elegido; al tocarla se abre el selector.
+  function gestorCardHtml() {
+    return `<button type="button" class="btn btn-primary btn-lg sp-gestor-btn" id="sale-gestor-btn"
+      aria-label="${selectedManager ? `Gestor: ${esc(selectedManager.name)}. Cambiar` : "Elegir gestor"}">
+      <span class="flex items-center gap-2">${icon("user", 22)} Gestor</span>
+      <span class="sp-catalog-n sp-gestor-n">${selectedManager ? esc(managerShortName(selectedManager)) : "Opcional"}</span>
+    </button>`;
+  }
+
   function renderWholesaleSection() {
     // v5.30.0: los productos, cajas mínimas, precio y % del gestor salen de
     // Admin → Venta mayorista; solo los que se venden en ESTE almacén.
@@ -1059,7 +1052,6 @@ export function mountSalesView(container, navigate) {
     });
 
     // Gestor: botones en la sección plegable + botón con forma de persona arriba
-    bindManagerChips(container.querySelector("#manager-chips"), pickManager);
     container.querySelector("#sale-gestor-btn")?.addEventListener("click", () => {
       openManagerPicker({ managers, selectedId: selectedManager?.id || "", onPick: pickManager });
     });
