@@ -2557,10 +2557,18 @@ export function subscribeRates(cb) {
       channel.on("postgres_changes", { event: "*", schema: "public", table: "rates" }, () => refresh());
       channel.subscribe();
       unsub = () => { try { s.client.removeChannel(channel); } catch {} };
-      // v5.37.0: revisar la tasa publicada por GitHub cada 10 min
-      const iv = setInterval(() => refresh(), 10 * 60 * 1000);
+      // v5.37.0: revisar la tasa publicada por GitHub (tasa.json).
+      // v5.52.0: cada 2 min (antes 10) y al volver a la app: el workflow publica
+      // cada 15 min y así el cambio llega en pocos minutos, no hasta 25.
+      const iv = setInterval(() => refresh(), 2 * 60 * 1000);
+      const onVisible = () => { if (typeof document !== "undefined" && document.visibilityState === "visible") refresh(); };
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
       const prevUnsub = unsub;
-      unsub = () => { clearInterval(iv); prevUnsub(); };
+      unsub = () => {
+        clearInterval(iv);
+        if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
+        prevUnsub();
+      };
     } catch (err) {
       console.error("subscribeRates failed:", err);
       cb(await ensureMnRate(mirrorLoad("rates") || []));
