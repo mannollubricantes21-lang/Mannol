@@ -3,14 +3,16 @@
 // =====================================================
 
 import { getStore } from "../store.js";
-import { subscribeSales, updateSaleStatus, updateSaleDate } from "../db.js";
+import { subscribeSales, updateSaleStatus, updateSaleDate, editSale, listProducts, listStock, listManagers } from "../db.js";
 import { salesOfSeller } from "../seller-earnings.js";
 import { summarizeSaleItems } from "../sales-stats.js";
 import { formatMoney, formatDate, formatDateShort, formatWhen, CURRENCY_LABELS, STATUS_LABELS, skeletonStatCard, skeletonRow } from "../currency.js";
-import { toast, icon, showModal, closeModal, esc, copyText, openWhatsApp, confirmDialog } from "../ui.js";
-import { buildTicketText, cartFromSale, mnRateLabel, paymentSummary } from "../ticket.js";
+import { toast, icon, showModal, closeModal, esc, copyText, openWhatsApp } from "../ui.js";
+import { buildTicketText, mnRateLabel, paymentSummary } from "../ticket.js";
 import { exportToCSV } from "../csv-export.js";
 import { notifySaleCompleted } from "../push-notify.js";
+import { managerChipsHtml, bindManagerChips } from "./manager-picker.js";
+import { saleEditBlock, saleItemsLocked, editableItems, addProductToItems, setItemQuantity, removeItem, itemsTotal, maxQuantityFor, buildEditPatch } from "../sale-edit.js";
 
 export function mountSalesHistoryView(container, navigate, opts = {}) {
   const store = getStore();
@@ -20,7 +22,6 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
   // v5.21.0: el acceso por PIN ve su historial, pero no anula ni completa
   // (eso lo hace un gestor o el admin)
   const canChangeStatus = user?.role !== "empleado_pin";
-  const canSell = user?.role !== "admin" && !!warehouse;
   let sales = [];
   let search = "";
   let statusFilter = "all";
@@ -301,6 +302,7 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
           </div>
           ${sale.pendingSync ? `<div class="pending-sync-note">${icon("clock", 14)} <span><strong>Por subir:</strong> guardada en este equipo. Se sube sola a <strong>${esc(sale.warehouseName || sale.warehouseCode || "su almacén")}</strong> al haber conexión. Cuando suba podrás cancelarla o editarla.</span></div>` : ''}
           ${sale.note ? `<div class="text-xs" style="background: var(--bg-soft); padding: 0.5rem; border-radius: var(--radius); border: 1px solid var(--border)"><strong>Nota:</strong> ${esc(sale.note)}</div>` : ''}
+          ${sale.editedAt ? `<div class="text-xs text-muted">${icon("pencil", 12)} Editada el ${esc(formatDate(Date.parse(sale.editedAt) || sale.editedAt))}${sale.editedBy ? ` por ${esc(sale.editedBy)}` : ''}</div>` : ''}
           ${sale.cancelReason ? `<div class="text-xs text-danger" style="background: color-mix(in oklab, var(--danger) 10%, transparent); padding: 0.5rem; border-radius: var(--radius); border: 1px solid color-mix(in oklab, var(--danger) 30%, transparent)"><strong>Motivo de cancelación:</strong> ${esc(sale.cancelReason)}</div>` : ''}
           <hr class="separator" />
           <div><div class="label label-xs">Productos (${sale.items.length})</div>
@@ -344,7 +346,7 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
         <div class="detail-share" style="display:flex;gap:0.375rem;flex-wrap:wrap;width:100%">
           <button class="btn btn-whatsapp btn-sm" type="button" data-detail-action="wa">${icon("whatsapp", 14)} WhatsApp</button>
           <button class="btn btn-outline btn-sm" type="button" data-detail-action="copy">${icon("copy", 14)} Copiar ticket</button>
-          ${canSell && cartFromSale(sale).length ? `<button class="btn btn-outline btn-sm" type="button" data-detail-action="again">${icon("cart", 14)} Vender de nuevo</button>` : ''}
+          ${!sale.pendingSync && sale.status !== 'CANCELADA' ? `<button class="btn btn-primary btn-sm" type="button" data-detail-action="edit">${icon("pencil", 14)} Editar venta</button>` : ''}
         </div>
         ${canChangeStatus && !sale.pendingSync && sale.status === 'PENDIENTE' ? `<button class="btn btn-primary" type="button" data-detail-action="complete">${icon("check", 14)} Completar</button>` : ''}
         ${canChangeStatus && !sale.pendingSync && sale.status === 'COMPLETADA' ? `<button class="btn btn-outline text-danger" type="button" data-detail-action="cancel">${icon("ban", 14)} Cancelar venta</button>` : ''}
@@ -364,7 +366,7 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
           return;
         }
         closeModal();
-        if (action === "again") { sellAgain(sale); return; }
+        if (action === "edit") { showEditDialog(sale); return; }
         if (action === "date") { showDateDialog(sale); return; }
         if (action === "complete") showStatusDialog(sale, "COMPLETADA");
         else if (action === "cancel") showStatusDialog(sale, "CANCELADA");
@@ -378,29 +380,6 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
         }
       });
     });
-  }
-
-  // v5.21.0: carga los productos de la venta en el carrito y abre Ventas
-  function sellAgain(sale) {
-    const items = cartFromSale(sale);
-    if (!items.length || !warehouse) return;
-    const key = `mannol-cart-draft-${warehouse.id}`;
-    const go = () => {
-      try {
-        localStorage.setItem(key, JSON.stringify({ ts: Date.now(), cart: items, note: "", reprice: true, fromCode: sale.code }));
-      } catch {
-        toast("No se pudo preparar la venta", "error");
-        return;
-      }
-      window.dispatchEvent(new CustomEvent("mannol:nav", { detail: { view: "sales" } }));
-    };
-    let busy = false;
-    try {
-      const cur = JSON.parse(localStorage.getItem(key) || "null");
-      busy = !!(cur && Array.isArray(cur.cart) && cur.cart.length);
-    } catch {}
-    if (busy) confirmDialog(`Tienes una venta a medias. ¿Reemplazarla por los productos de ${esc(sale.code)}?`, go);
-    else go();
   }
 
   // ===== Paginación =====
@@ -471,6 +450,226 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
         close();
       } catch (err) {
         toast(err.message || "No se pudo cambiar la fecha", "error", 7000);
+      }
+    });
+  }
+
+
+  // v5.52.0: editar una venta ya registrada — cantidades, quitar/añadir
+  // productos, gestor y nota. Total, cobro, comisiones y stock se recalculan
+  // y se guardan juntos (RPC edit_sale).
+  async function showEditDialog(sale) {
+    const block = saleEditBlock(sale);
+    if (block) { toast(block, "warning", 6000); return; }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      toast("Sin conexión: conéctate a internet para editar la venta.", "warning", 5000);
+      return;
+    }
+    const locked = saleItemsLocked(sale);
+    let items = editableItems(sale);
+    let note = sale.note || "";
+    let managerId = sale.managerId || "";
+    let query = "";
+    let saving = false;
+    let managers = [];
+    let products = [];
+    let stock = [];
+    const settings = store.getState().settings || {};
+    try {
+      [managers, products, stock] = await Promise.all([
+        listManagers().catch(() => []),
+        locked ? Promise.resolve([]) : listProducts().catch(() => []),
+        locked || !sale.warehouseId ? Promise.resolve([]) : listStock(sale.warehouseId).catch(() => []),
+      ]);
+    } catch { /* se edita igual con lo que haya */ }
+    products = (products || []).filter((p) => p && p.active !== false);
+
+    // El gestor actual aparece aunque ya esté inactivo
+    const chipManagers = () => (managers || []).map((m) => (m.id === sale.managerId ? { ...m, active: true } : m));
+    const currentManager = () => {
+      if (!managerId) return null;
+      return (managers || []).find((m) => m.id === managerId)
+        || { id: managerId, name: sale.managerName, code: sale.managerCode };
+    };
+    const stockOf = (pid) => Number((stock || []).find((x) => x.productId === pid)?.quantity) || 0;
+    const build = () => buildEditPatch({ sale, items, manager: currentManager(), note, settings });
+    const hasChanges = () => {
+      if ((sale.managerId || "") !== managerId) return true;
+      if ((sale.note || "") !== note.trim()) return true;
+      if (locked) return false;
+      const a = JSON.stringify((sale.items || []).map((i) => [i.productId, Number(i.quantity)]));
+      const b = JSON.stringify(items.map((i) => [i.productId, Number(i.quantity)]));
+      return a !== b;
+    };
+
+    const rowsHtml = () => {
+      if (!items.length) return `<p class="se-warn">${icon("alertTriangle", 14)} La venta no puede quedar sin productos. Si fue un error completo, cancélala desde el detalle (gestor/admin).</p>`;
+      return items.map((it, i) => `
+        <div class="se-row">
+          <div>
+            <div class="se-row-name">${esc(it.name || it.productName || "Producto")}</div>
+            <div class="se-row-sub">${esc(it.brand || "")}${it.brand ? " · " : ""}${formatMoney(it.unitPrice, "USD")} c/u${it.isWholesale ? ` · ${esc(it.boxes || "")} caja(s)` : ""}</div>
+          </div>
+          <div class="se-row-sub-total">${formatMoney(it.subtotal, "USD")}</div>
+          ${locked ? `<div class="se-row-sub" style="grid-column:1/-1">Cantidad: <strong>${esc(it.quantity)}</strong></div>` : `
+          <div class="se-row-ctrl" style="grid-column:1/-1">
+            <button type="button" class="btn btn-outline" data-se="dec" data-i="${i}" aria-label="Quitar uno">${icon("minus", 16)}</button>
+            <span class="se-qty" aria-live="polite">${esc(it.quantity)}</span>
+            <button type="button" class="btn btn-outline" data-se="inc" data-i="${i}" aria-label="Añadir uno">${icon("plus", 16)}</button>
+            <span style="flex:1"></span>
+            <button type="button" class="btn btn-outline se-remove" data-se="del" data-i="${i}" aria-label="Quitar producto" title="Quitar producto">${icon("trash", 16)}</button>
+          </div>`}
+        </div>`).join("");
+    };
+
+    const resultsHtml = () => {
+      const q = query.trim().toLowerCase();
+      if (!q) return "";
+      const list = products
+        .filter((p) => `${p.name || ""} ${p.brand || ""} ${p.sku || ""} ${p.barcode || ""}`.toLowerCase().includes(q))
+        .slice(0, 8);
+      if (!list.length) return `<p class="text-xs text-muted">Sin resultados.</p>`;
+      return list.map((p) => {
+        const inSale = items.filter((i) => i.productId === p.id).reduce((s, i) => s + i.quantity, 0);
+        const room = maxQuantityFor(sale, p.id, stockOf(p.id)) - inSale;
+        return `<button type="button" class="se-result" data-se="add" data-pid="${esc(p.id)}" ${room < 1 ? "disabled" : ""}>
+          <span><strong>${esc(p.name)}</strong><br><span class="se-row-sub">${esc(p.brand || "")} · ${room < 1 ? "sin stock" : `${room} disp.`}</span></span>
+          <span>${formatMoney(p.salePrice, "USD")}</span>
+        </button>`;
+      }).join("");
+    };
+
+    const summaryHtml = () => {
+      let pv;
+      try { pv = build().preview; } catch { return ""; }
+      const m = currentManager();
+      const up = pv.delta > 0, down = pv.delta < 0;
+      return `
+        <div class="flex justify-between text-xs"><span class="text-muted">Total anterior</span><span>${formatMoney(pv.oldTotal, "USD")}</span></div>
+        <div class="se-total"><span>Total nuevo</span><span>${formatMoney(pv.total, "USD")}</span></div>
+        ${pv.delta !== 0 ? `<div class="text-xs ${up ? "se-delta-up" : "se-delta-down"}">${up ? "Sube" : "Baja"} ${formatMoney(Math.abs(pv.delta), "USD")} · el cobro se ajusta a este total${sale.paymentMode === "MULTI" ? " (cada moneda en la misma proporción)" : ""}</div>` : ""}
+        <div class="text-xs text-muted">Gestor: ${m ? `${esc(m.name || "—")} · comisión ${pv.gestorMN > 0 ? formatMoney(pv.gestorMN, "MN") : formatMoney(pv.gestorUSD, "USD")}` : "sin gestor"}</div>
+        ${sale.status === "COMPLETADA" && !locked ? `<div class="text-xs text-muted">El stock del almacén se corrige solo con lo que cambies.</div>` : ""}`;
+    };
+
+    const close = showModal({
+      title: `Editar venta · ${esc(sale.code)}`,
+      size: "lg",
+      body: `
+        <div class="se-wrap" data-se-root>
+          <div>
+            <p class="se-sec-title">Gestor</p>
+            <div data-se-gestor>${managerChipsHtml(chipManagers(), managerId)}</div>
+          </div>
+          <div>
+            <p class="se-sec-title">Productos (${locked ? "venta por caja: solo se puede cambiar el gestor y la nota" : "cantidad, quitar o añadir"})</p>
+            <div class="se-list" data-se-items>${rowsHtml()}</div>
+            ${locked ? "" : `
+            <div style="margin-top:0.6rem">
+              <label class="label" for="se-search">${icon("plus", 14)} Añadir producto</label>
+              <input class="input" id="se-search" type="search" placeholder="Buscar: 5W-30, grasa, filtro…" autocomplete="off" />
+              <div class="se-results" data-se-results></div>
+            </div>`}
+          </div>
+          <div>
+            <label class="label" for="se-note">Nota</label>
+            <textarea class="textarea" id="se-note" maxlength="500" style="min-height:3.5rem">${esc(note)}</textarea>
+          </div>
+          <div class="se-summary" data-se-summary>${summaryHtml()}</div>
+        </div>`,
+      footer: `
+        <button class="btn btn-outline" type="button" data-se-cancel>Cancelar</button>
+        <button class="btn btn-primary" type="button" data-se-save>${icon("check", 14)} Guardar cambios</button>`,
+    });
+
+    const root = () => document.querySelector("[data-se-root]");
+    const saveBtn = () => document.querySelector("[data-se-save]");
+    const refreshSave = () => {
+      const b = saveBtn();
+      if (b) b.disabled = saving || !items.length || !hasChanges();
+    };
+    const paintItems = () => {
+      const el = root()?.querySelector("[data-se-items]");
+      if (el) el.innerHTML = rowsHtml();
+      paintResults();
+      paintSummary();
+    };
+    const paintResults = () => {
+      const el = root()?.querySelector("[data-se-results]");
+      if (el) el.innerHTML = resultsHtml();
+    };
+    const paintSummary = () => {
+      const el = root()?.querySelector("[data-se-summary]");
+      if (el) el.innerHTML = summaryHtml();
+      refreshSave();
+    };
+    const paintManager = () => {
+      const el = root()?.querySelector("[data-se-gestor]");
+      if (!el) return;
+      el.innerHTML = managerChipsHtml(chipManagers(), managerId);
+      bindManagerChips(el, (id) => { managerId = id; paintManager(); paintSummary(); });
+    };
+    paintManager();
+    refreshSave();
+
+    root().addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-se]");
+      if (!btn) return;
+      const act = btn.dataset.se;
+      const i = Number(btn.dataset.i);
+      if (act === "del") { items = removeItem(items, i); paintItems(); return; }
+      if (act === "dec") { if (items[i] && items[i].quantity > 1) { items = setItemQuantity(items, i, items[i].quantity - 1); paintItems(); } return; }
+      if (act === "inc") {
+        const it = items[i];
+        if (!it) return;
+        const total = items.filter((x) => x.productId === it.productId).reduce((s, x) => s + x.quantity, 0);
+        if (total + 1 > maxQuantityFor(sale, it.productId, stockOf(it.productId))) { toast("Sin stock suficiente", "warning"); return; }
+        items = setItemQuantity(items, i, it.quantity + 1);
+        paintItems();
+        return;
+      }
+      if (act === "add") {
+        const p = products.find((x) => x.id === btn.dataset.pid);
+        if (!p) return;
+        items = addProductToItems(items, p, 1);
+        try { navigator.vibrate?.(20); } catch {}
+        paintItems();
+      }
+    });
+    root().querySelector("#se-search")?.addEventListener("input", (e) => { query = e.target.value; paintResults(); });
+    root().querySelector("#se-note")?.addEventListener("input", (e) => { note = e.target.value; refreshSave(); });
+    document.querySelector("[data-se-cancel]")?.addEventListener("click", close);
+    saveBtn()?.addEventListener("click", async () => {
+      if (saving || !items.length || !hasChanges()) return;
+      saving = true;
+      const b = saveBtn();
+      if (b) { b.disabled = true; b.setAttribute("aria-busy", "true"); b.textContent = "Guardando…"; }
+      try {
+        const { patch } = build();
+        await editSale(sale.id, patch, user);
+        toast(`Venta ${sale.code} actualizada`, "success");
+        // Refleja el cambio ya mismo (la lista también se refresca sola con la nube)
+        const m = currentManager();
+        const idx = sales.findIndex((x) => x.id === sale.id);
+        if (idx >= 0) {
+          const cur = sales[idx];
+          const totalNew = patch.total_amount ?? cur.totalAmount;
+          sales[idx] = {
+            ...cur,
+            items: locked ? cur.items : items,
+            note: patch.note,
+            managerId: m?.id || null, managerName: m?.name || null, managerCode: m?.code || null,
+            totalAmount: totalNew, totalUSD: totalNew,
+            editedAt: new Date().toISOString(), editedBy: user?.displayName || null,
+          };
+        }
+        close();
+        render();
+      } catch (err) {
+        saving = false;
+        if (b) { b.removeAttribute("aria-busy"); b.innerHTML = `${icon("check", 14)} Guardar cambios`; }
+        refreshSave();
+        toast(err?.message || "No se pudo guardar la edición", "error", 8000);
       }
     });
   }

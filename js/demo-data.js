@@ -294,7 +294,7 @@ export const DEMO_RATE_CONFIG = {
   apiToken: null,
   markupMode: "FIXED",   // v5.28.0: +10 MN por USD (o +20)
   markupUsd: 10,
-  markupEur: 10,
+  markupEur: 0,
   manualUsdRate: 320,
   manualEurRate: 345,
   forceManual: false, // v5.47.0: el modo manual (usar estas tasas siempre) apagado de fábrica
@@ -314,5 +314,5 @@ export const DEMO_TODAY_RATES = {
   lastSyncAt: Date.now() - 3600000,
   markupMode: "PERCENT",
   markupUsd: 5,
-  markupEur: 5,
+  markupEur: 0,
 };

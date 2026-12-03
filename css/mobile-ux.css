@@ -3046,3 +3046,62 @@ body:has(.sync-banner-offline[role="status"]) .sale-offline-banner { display: no
 /* v5.36.0: mínimo de cajas por revisar */
 .wsa-check { border-color: var(--warning) !important; box-shadow: 0 0 0 3px color-mix(in oklab, var(--warning) 25%, transparent); }
 .wsa-check-hint { color: var(--warning); margin: 0.25rem 0 0; font-weight: 600; }
+
+/* =====================================================
+   v5.52.0 — Gestor con botones + Editar venta
+   Todo usa var(--primary): el color que se elige en Apariencia.
+   ===================================================== */
+.sale-gestor-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+  min-width: 2.75rem; height: 2.75rem; padding: 0 0.75rem; border-radius: 999px;
+  box-shadow: var(--shadow-primary);
+}
+.sale-gestor-btn.has-gestor { padding: 0 0.9rem 0 0.7rem; }
+.sale-gestor-name { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: 0.875rem; }
+@media (max-width: 380px) { .sale-gestor-name { max-width: 4.5rem; } }
+
+.gestor-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.gestor-chip {
+  position: relative; display: inline-flex; align-items: center; gap: 0.4rem;
+  min-height: 2.75rem; padding: 0.5rem 0.95rem; border-radius: 999px;
+  border: 1.5px solid var(--border); background: var(--bg-soft); color: var(--text);
+  font: inherit; font-weight: 600; font-size: 0.9375rem; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.gestor-chip:hover { border-color: var(--primary); }
+.gestor-chip:active { transform: scale(0.97); }
+.gestor-chip.is-active {
+  background: var(--primary); border-color: var(--primary); color: var(--primary-foreground);
+  box-shadow: var(--shadow-primary);
+}
+.gestor-chip-sub { font-weight: 500; font-size: 0.8125rem; opacity: 0.75; }
+.gestor-chip-check { display: inline-flex; margin-left: 0.1rem; }
+
+/* Editar venta */
+.se-wrap { display: flex; flex-direction: column; gap: 1rem; font-size: 0.875rem; }
+.se-sec-title { font-weight: 700; font-size: 0.8125rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin: 0 0 0.4rem; }
+.se-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.se-row {
+  display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 0.75rem; align-items: center;
+  padding: 0.6rem 0.7rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-soft);
+}
+.se-row-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.se-row-sub { font-size: 0.75rem; color: var(--text-muted); }
+.se-row-ctrl { display: flex; align-items: center; gap: 0.35rem; justify-content: flex-end; }
+.se-row-ctrl .btn { width: 2.25rem; min-width: 2.25rem; height: 2.25rem; padding: 0; }
+.se-qty { min-width: 1.75rem; text-align: center; font-weight: 800; font-size: 1rem; }
+.se-row-sub-total { font-weight: 700; text-align: right; }
+.se-remove { color: var(--danger); }
+.se-results { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.5rem; max-height: 14rem; overflow: auto; }
+.se-result {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; text-align: left;
+  min-height: 2.75rem; padding: 0.5rem 0.7rem; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-soft); color: var(--text); font: inherit; cursor: pointer;
+}
+.se-result:hover:not(:disabled) { border-color: var(--primary); }
+.se-result:disabled { opacity: 0.5; cursor: not-allowed; }
+.se-summary { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.7rem 0.8rem; display: flex; flex-direction: column; gap: 0.25rem; }
+.se-summary .se-total { display: flex; justify-content: space-between; font-weight: 800; font-size: 1.0625rem; }
+.se-delta-up { color: var(--warning); font-weight: 700; }
+.se-delta-down { color: var(--primary); font-weight: 700; }
+.se-warn { color: var(--warning); font-weight: 600; font-size: 0.8125rem; }

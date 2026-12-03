@@ -18,6 +18,7 @@ import { buildCatalogFacets, filterCatalog, NO_CATEGORY, sortOutOfStockLast } fr
 import { roundCents, rateUSD, usdToNative, summarizeMultiPayment, billPresetsFor, normalizePaymentPreference, applyMnSurcharge, mixRestInMN, normalizeMixSurcharges } from "../payment-utils.js";
 import { getDataAgeMs, formatDataAge } from "../data-freshness.js"; // v5.17: «stock de hace X min»
 import { rateAgeMs, rateAgeChipHtml } from "../rate-age.js"; // v5.45.0: edad de la tasa
+import { managerChipsHtml, bindManagerChips, openManagerPicker, managerShortName } from "./manager-picker.js"; // v5.52.0: gestor con botones
 
 const CURRENCY_META = {
   USD: { icon: "$", label: "Efectivo", sublabel: "Dólar", color: "var(--accent-usd)" },
@@ -145,9 +146,10 @@ export function mountSalesView(container, navigate) {
     if (saved && saved.def === mixCfg().def) mnSurchargeChoice = Number(saved.v);
   } catch {}
   let mnTouched = false; // el vendedor escribió el monto en MN a mano
-  // v5.39.0: el +10 / +20 solo se elige en Admin → Tasas. Los almacenes usan
-  // siempre el valor por defecto y no ven el desglose de la tasa.
-  const canPickSurcharge = () => store.getState().currentUser?.role === "admin";
+  // v5.52.0: antes solo el admin podía cambiar el recargo y los almacenes se
+  // quedaban fijos en +10 (no se podía poner +20). Ahora todos eligen entre los
+  // botones que define el admin; la tasa real sigue sin mostrarse.
+  const canPickSurcharge = () => true;
   function currentSurcharge() {
     const cfg = mixCfg();
     if (!canPickSurcharge()) return cfg.def;
@@ -444,6 +446,12 @@ export function mountSalesView(container, navigate) {
           <button type="button" class="btn btn-secondary btn-icon sale-back-cart" id="sale-back-cart" aria-label="Volver a los productos" title="Volver a los productos">${icon("arrowLeft", 18)}</button>
           <h1 class="sale-title">${payStep && hasCheckoutItems() ? "Cobrar" : "Nueva venta"} <span class="sale-title-wh">${esc(wh.name)}</span></h1>
           <div class="flex items-center gap-2" data-header-badges></div>
+          <!-- v5.52.0: gestor a un toque (botón con forma de persona, color principal de la app) -->
+          <button type="button" class="btn btn-primary sale-gestor-btn${selectedManager ? " has-gestor" : ""}" id="sale-gestor-btn"
+            aria-label="${selectedManager ? `Gestor: ${esc(selectedManager.name)}. Cambiar` : "Elegir gestor"}"
+            title="${selectedManager ? `Gestor: ${esc(selectedManager.name)}` : "Elegir gestor"}">
+            ${icon("user", 20)}${selectedManager ? `<span class="sale-gestor-name">${esc(managerShortName(selectedManager))}</span>` : ""}
+          </button>
         </div>
 
         ${!isOnline ? `
@@ -545,8 +553,8 @@ export function mountSalesView(container, navigate) {
           <div style="display:flex;flex-direction:column;gap:0.75rem;padding-top:0.625rem">
             ${`
             <div>
-              <label class="label" for="manager-code">Gestor que refirió</label>
-              <select class="select" id="manager-code">${managerOptionsHtml()}</select>
+              <label class="label">Gestor que refirió</label>
+              <div id="manager-chips">${managerChipsHtml(managers, selectedManager?.id)}</div>
               ${selectedManager ? `<p class="text-xs text-muted mt-1">${esc(selectedManager.name)}${selectedManager.code ? ` · Código: ${esc(selectedManager.code)}` : ''}${selectedManager.phone ? ` · ${esc(selectedManager.phone)}` : ''}</p>` : ''}
             </div>`}
             <div>
@@ -683,19 +691,24 @@ export function mountSalesView(container, navigate) {
   // no pierde el foco. render() sigue completo para cambios estructurales
   // (carrito, modo de pago, cambio de pestaña).
 
-  function managerOptionsHtml() {
-    return `<option value="">— Sin gestor —</option>` +
-      managers.filter((m) => m.active !== false).sort((a, b) => (a.name || "").localeCompare(b.name || "")).map((m) => `<option value="${esc(m.id)}" ${selectedManager?.id === m.id ? 'selected' : ''}>${esc(m.name)}${m.code ? ` (${esc(m.code)})` : ''}</option>`).join("");
-  }
-
   function cardOptionsHtml() {
     return `<option value="">— Selecciona tarjeta —</option>` +
       cards.map((c) => `<option value="${esc(c.id)}" ${selectedCardId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(c.bank || '')} · ${esc(c.last4 || String(c.number || '').slice(-4))}</option>`).join("");
   }
 
+  // v5.52.0: elegir gestor (desde los botones de la sección o desde el botón de arriba)
+  function pickManager(id) {
+    selectedManager = id ? managers.find((m) => m.id === id) || null : null;
+    selectedManagerCode = selectedManager?.code || "";
+    render();
+  }
+
   function paintManagerSelect() {
-    const sel = container.querySelector("#manager-code");
-    if (sel) sel.innerHTML = managerOptionsHtml(); // el nodo se conserva: el listener sigue
+    const box = container.querySelector("#manager-chips");
+    if (box) {
+      box.innerHTML = managerChipsHtml(managers, selectedManager?.id);
+      bindManagerChips(box, pickManager);
+    }
   }
 
   function paintCardSelect() {
@@ -1079,16 +1092,11 @@ export function mountSalesView(container, navigate) {
       render();
     });
 
-    // Gestor (desplegable con nombres)
-    const managerSelect = container.querySelector("#manager-code");
-    if (managerSelect) {
-      managerSelect.addEventListener("change", (e) => {
-        const val = e.target.value;
-        selectedManager = val ? managers.find((m) => m.id === val) || null : null;
-        selectedManagerCode = selectedManager?.code || "";
-        render();
-      });
-    }
+    // Gestor: botones en la sección plegable + botón con forma de persona arriba
+    bindManagerChips(container.querySelector("#manager-chips"), pickManager);
+    container.querySelector("#sale-gestor-btn")?.addEventListener("click", () => {
+      openManagerPicker({ managers, selectedId: selectedManager?.id || "", onPick: pickManager });
+    });
 
     // Abrir catálogo
     const openCatalogBtn = container.querySelector("#open-catalog-btn");
@@ -1796,9 +1804,51 @@ export function mountSalesView(container, navigate) {
   }
 
   // v5.13.0: evita registrar dos veces la misma venta con un doble toque
+  // v5.52.0: refuerzo en 3 capas contra ventas duplicadas
+  //   1) `registering` bloquea el segundo toque mientras se registra
+  //   2) misma venta = misma clientRef: si un intento falla DESPUÉS de guardarla
+  //      y se vuelve a pulsar, no se crea otra (la cola y la nube la reconocen)
+  //   3) aviso si se repite una venta idéntica a la de hace segundos
+  //   (+ la nube rechaza una venta idéntica del mismo vendedor en ±10 s)
   let registering = false;
+  let attempt = null;        // { fp, ref } del intento en curso
+  let lastRegistered = null; // { fp, at } de la última venta guardada
+  function saleFingerprint() {
+    const whId = store.getState().currentWarehouse?.id || "";
+    const lines = cart.map((i) => `${i.productId}:${i.quantity}:${i.unitPrice}`).sort().join("|");
+    const w = wholesaleProduct ? `W${wholesaleProduct.id}:${wholesaleBoxes}:${wholesalePricePerBox}` : "";
+    const pay = paymentMode === "MULTI" ? JSON.stringify(multiPayments) : `S${paidWith}`;
+    return [whId, saleType, lines, w, pay, selectedManager?.id || "", roundCents(cartTotal())].join("#");
+  }
+  function resetSaleForm() {
+    cart = [];
+    note = "";
+    selectedManagerCode = "";
+    selectedManager = null;
+    multiPayments = { USD: 0, MN: 0, EUR: 0, TRANSFERENCIA: 0 };
+    mnTouched = false;
+    transferAmount = 0;
+    selectedCardId = "";
+    paidWith = 0;
+    quickSearch = "";
+    wholesaleProduct = null;
+    wholesaleBoxes = 1;
+    wholesalePricePerBox = 0;
+    wholesaleVendorCommissionPerBox = 0;
+    wholesaleGestorCommissionPerBox = 0;
+    wholesaleVendorOverride = null;
+    attempt = null;
+    try { saveDraft(); } catch { /* el borrador se limpia en el próximo render */ }
+  }
   async function handleRegister() {
     if (registering) return;
+    // Capa 3: una venta idéntica a la que se acaba de guardar (≤10 s) pide confirmación
+    const fp = saleFingerprint();
+    if (lastRegistered && lastRegistered.fp === fp && Date.now() - lastRegistered.at < 10000) {
+      lastRegistered = null;
+      confirmDialog("Acabas de registrar una venta idéntica hace unos segundos. ¿Registrar otra igual?", () => handleRegister());
+      return;
+    }
     registering = true;
     // v5.16: feedback visual y sin doble toque
     const btn = container.querySelector("#register-sale-btn");
@@ -2058,7 +2108,17 @@ export function mountSalesView(container, navigate) {
     // v5.13.0 — La venta se guarda PRIMERO en este equipo (cola) y después
     // se sube: con internet sube en el momento; sin internet espera y sube
     // sola al volver la conexión. Un único camino → nunca se duplica.
-    sale.clientRef = generateClientRef();
+    // Capa 2: mismo contenido = misma clientRef (ver arriba)
+    const fp = saleFingerprint();
+    if (!attempt || attempt.fp !== fp) attempt = { fp, ref: generateClientRef() };
+    sale.clientRef = attempt.ref;
+    if (getPendingSales().some((x) => x.clientRef === sale.clientRef)) {
+      // un intento anterior ya la dejó guardada en este equipo: no se crea otra
+      resetSaleForm();
+      render();
+      toast("Esa venta ya estaba registrada", "info", 3500);
+      return;
+    }
     try {
       enqueueSale(sale);
     } catch (err) {
@@ -2108,26 +2168,16 @@ export function mountSalesView(container, navigate) {
         saveDraft();
       },
     };
+    // La venta YA está guardada: se limpia el formulario (y el borrador) antes
+    // que nada, para que ningún fallo visual deje el carrito lleno y se
+    // pueda registrar otra vez por error.
+    lastRegistered = { fp, at: Date.now() };
+    resetSaleForm();
     // v5.20.0: sin ventana de «Compartir / Copiar / Cerrar» — solo un aviso
     // que no bloquea, con «Deshacer» unos segundos. Se sigue vendiendo al momento.
-    showUndoToast(sale, undoSnapshot, doneMsg, online ? "success" : "info");
-    // Limpiar
-    cart = [];
-    note = "";
-    selectedManagerCode = "";
-    selectedManager = null;
-    multiPayments = { USD: 0, MN: 0, EUR: 0, TRANSFERENCIA: 0 };
-    mnTouched = false;
-    transferAmount = 0;
-    selectedCardId = "";
-    paidWith = 0;
-    quickSearch = "";
-    wholesaleProduct = null;
-    wholesaleBoxes = 1;
-    wholesalePricePerBox = 0;
-    wholesaleVendorCommissionPerBox = 0;
-    wholesaleGestorCommissionPerBox = 0;
-    wholesaleVendorOverride = null;
+    try {
+      showUndoToast(sale, { restore() { lastRegistered = null; undoSnapshot.restore(); } }, doneMsg, online ? "success" : "info");
+    } catch (err) { console.warn("[Ventas] aviso de venta:", err); }
     render();
     // Subir ya (sin espera escalonada). Si falla, queda en cola y se reintenta.
     if (online) requestSync().catch((err) => console.warn("[Ventas] subida inmediata falló:", err));

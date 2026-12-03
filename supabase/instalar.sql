@@ -1724,6 +1724,32 @@ BEGIN
     v_id := v_id || '-' || substr(md5(v_client_ref), 1, 6);
   END IF;
 
+  -- v5.52.0 · Red de seguridad contra doble registro: otra venta IDÉNTICA
+  -- (mismo almacén, vendedor, productos y total, creada con ≤10 s de diferencia
+  -- y no cancelada) es un doble toque, aunque traiga otra client_ref.
+  -- No se guarda ni se descuenta stock otra vez.
+  IF p_sale ? 'items' AND jsonb_typeof(p_sale->'items') = 'array' THEN
+    PERFORM pg_advisory_xact_lock(hashtext('mannol_dup_guard'),
+                                  hashtext(v_wh_id::text || '|' || COALESCE(p_sale->>'user_name', '')));
+    BEGIN
+      SELECT s.id INTO v_existing
+        FROM public.sales s
+       WHERE s.warehouse_id = v_wh_id
+         AND s.status <> 'CANCELADA'
+         AND COALESCE(s.user_name, '') = COALESCE(p_sale->>'user_name', '')
+         AND s.total_amount = COALESCE(NULLIF(p_sale->>'total_amount', '')::numeric, 0)
+         AND s.items = p_sale->'items'
+         AND abs(extract(epoch FROM (s.created_at - COALESCE(NULLIF(p_sale->>'created_at', '')::timestamptz, now())))) <= 10
+       LIMIT 1;
+      IF FOUND THEN
+        RETURN jsonb_build_object('ok', true, 'duplicate', true, 'sale_id', v_existing,
+                                  'deducted', 0, 'shortages', '[]'::jsonb);
+      END IF;
+    EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow OR invalid_text_representation THEN
+      NULL; -- fecha rara: se omite la red de seguridad, la venta se guarda igual
+    END;
+  END IF;
+
   v_sale := p_sale || jsonb_build_object(
     'id', v_id,
     'warehouse_id', v_wh_id,
@@ -3752,5 +3778,163 @@ $$;
 
 revoke all on function public.update_sale_date(text, timestamptz) from public, anon;
 grant execute on function public.update_sale_date(text, timestamptz) to authenticated;
+
+notify pgrst, 'reload schema';
+
+
+-- ############################################################
+-- ## v5.52.0 · Editar una venta ya registrada (Historial → Editar venta)
+-- ############################################################
+-- Re-ejecutable. Permite corregir una venta: cambiar cantidades, quitar o
+-- añadir productos, poner/cambiar el gestor y la nota. En UNA transacción:
+--   · guarda productos, total, cobro y comisiones que calcula la app
+--   · ajusta el stock del almacén de la venta (solo si estaba COMPLETADA):
+--       cantidad menor / producto quitado → devuelve al stock (DEVOLUCION)
+--       cantidad mayor / producto nuevo   → descuenta (VENTA) y exige stock
+--   · si cobró por transferencia, corrige el movimiento de la tarjeta
+--   · deja constancia: edited_at / edited_by
+-- Permisos: cuenta (admin/gestor/almacén) → cualquier venta no cancelada;
+-- acceso por PIN (sin cuenta) → solo ventas de las últimas 48 horas.
+alter table public.sales add column if not exists edited_at timestamptz;
+alter table public.sales add column if not exists edited_by text;
+
+create or replace function public.edit_sale(
+  p_sale_id   text,
+  p_patch     jsonb,
+  p_user_id   uuid default null,
+  p_user_name text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_sale     public.sales%rowtype;
+  r          record;
+  v_delta    numeric;
+  v_stock    numeric;
+  v_name     text;
+  v_changes  int := 0;
+  v_code     text;
+  v_uuid_re  constant text := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+begin
+  if p_patch is null or jsonb_typeof(p_patch) <> 'object' then
+    raise exception 'MANNOL_EDIT: no hay cambios que guardar';
+  end if;
+
+  select * into v_sale from public.sales where id = p_sale_id for update;
+  if not found then
+    raise exception 'MANNOL_EDIT: Venta no encontrada';
+  end if;
+  if v_sale.status = 'CANCELADA' then
+    raise exception 'MANNOL_EDIT: La venta está cancelada: reábrela primero';
+  end if;
+
+  if auth.uid() is null then
+    if v_sale.created_at < now() - interval '48 hours' then
+      raise exception 'MANNOL_EDIT: Con el PIN solo se pueden editar ventas de las últimas 48 horas. Pídelo al admin.';
+    end if;
+  elsif not public.is_active_user() then
+    raise exception 'MANNOL_EDIT: Sin permiso para editar ventas';
+  end if;
+
+  v_code := coalesce(v_sale.code, v_sale.id);
+
+  if p_patch ? 'items' then
+    if jsonb_typeof(p_patch->'items') <> 'array' or jsonb_array_length(p_patch->'items') = 0 then
+      raise exception 'MANNOL_EDIT: la venta no puede quedar sin productos (si fue un error, cancélala)';
+    end if;
+
+    -- Stock: solo si ya estaba descontado (COMPLETADA) y hay almacén
+    if v_sale.status = 'COMPLETADA' and v_sale.warehouse_id is not null then
+      for r in
+        with o as (
+          select coalesce(i->>'product_id', i->>'productId') as pid,
+                 sum(coalesce(nullif(i->>'quantity','')::numeric, 0)) as q
+            from jsonb_array_elements(coalesce(v_sale.items, '[]'::jsonb)) i group by 1
+        ), n as (
+          select coalesce(i->>'product_id', i->>'productId') as pid,
+                 sum(coalesce(nullif(i->>'quantity','')::numeric, 0)) as q
+            from jsonb_array_elements(p_patch->'items') i group by 1
+        )
+        select coalesce(o.pid, n.pid) as pid, coalesce(o.q, 0) as old_q, coalesce(n.q, 0) as new_q
+          from o full join n on o.pid = n.pid
+      loop
+        continue when r.pid is null or r.pid !~ v_uuid_re;
+        v_delta := r.old_q - r.new_q;   -- + devuelve al stock · − saca más
+        continue when v_delta = 0;
+
+        if v_delta < 0 then
+          select quantity into v_stock from public.stock
+           where warehouse_id = v_sale.warehouse_id and product_id = r.pid::uuid;
+          if coalesce(v_stock, 0) < -v_delta then
+            select name into v_name from public.products where id = r.pid::uuid;
+            raise exception 'MANNOL_EDIT: Stock insuficiente de «%»: quedan % y faltan %',
+              coalesce(v_name, r.pid), coalesce(v_stock, 0), -v_delta;
+          end if;
+        end if;
+
+        perform public.adjust_stock(
+          v_sale.warehouse_id, r.pid::uuid, v_delta,
+          case when v_delta > 0 then 'DEVOLUCION' else 'VENTA' end,
+          'Edición de venta ' || v_code, p_user_id, p_user_name);
+        v_changes := v_changes + 1;
+      end loop;
+    end if;
+  end if;
+
+  update public.sales set
+    items        = case when p_patch ? 'items'    then p_patch->'items'    else items end,
+    payments     = case when p_patch ? 'payments' and jsonb_typeof(p_patch->'payments') = 'array'
+                        then p_patch->'payments' else payments end,
+    total_amount = case when p_patch ? 'total_amount' then (p_patch->>'total_amount')::numeric else total_amount end,
+    total_usd    = case when p_patch ? 'total_usd'    then (p_patch->>'total_usd')::numeric    else total_usd end,
+    paid_usd      = case when p_patch ? 'paid_usd'      then (p_patch->>'paid_usd')::numeric      else paid_usd end,
+    paid_mn       = case when p_patch ? 'paid_mn'       then (p_patch->>'paid_mn')::numeric       else paid_mn end,
+    paid_eur      = case when p_patch ? 'paid_eur'      then (p_patch->>'paid_eur')::numeric      else paid_eur end,
+    paid_transfer = case when p_patch ? 'paid_transfer' then (p_patch->>'paid_transfer')::numeric else paid_transfer end,
+    transfer_amount = case when p_patch ? 'transfer_amount' then (p_patch->>'transfer_amount')::numeric else transfer_amount end,
+    gestor_commission_usd = case when p_patch ? 'gestor_commission_usd' then (p_patch->>'gestor_commission_usd')::numeric else gestor_commission_usd end,
+    gestor_commission_mn  = case when p_patch ? 'gestor_commission_mn'  then (p_patch->>'gestor_commission_mn')::numeric  else gestor_commission_mn end,
+    vendor_commission_usd = case when p_patch ? 'vendor_commission_usd' then (p_patch->>'vendor_commission_usd')::numeric else vendor_commission_usd end,
+    vendor_commission_mn  = case when p_patch ? 'vendor_commission_mn'  then (p_patch->>'vendor_commission_mn')::numeric  else vendor_commission_mn end,
+    gestor_commission_per_box = case when p_patch ? 'gestor_commission_per_box' then (p_patch->>'gestor_commission_per_box')::numeric else gestor_commission_per_box end,
+    manager_id   = case when p_patch ? 'manager_id'
+                        then (case when (p_patch->>'manager_id') ~ v_uuid_re then (p_patch->>'manager_id')::uuid else null end)
+                        else manager_id end,
+    manager_name = case when p_patch ? 'manager_name' then nullif(p_patch->>'manager_name', '') else manager_name end,
+    manager_code = case when p_patch ? 'manager_code' then nullif(p_patch->>'manager_code', '') else manager_code end,
+    note         = case when p_patch ? 'note' then nullif(left(p_patch->>'note', 500), '') else note end,
+    edited_at    = now(),
+    edited_by    = coalesce(nullif(p_user_name, ''), 'desconocido')
+  where id = p_sale_id;
+
+  -- Cobro por transferencia: que el saldo de la tarjeta siga al nuevo monto
+  if p_patch ? 'transfer_amount' then
+    begin
+      update public.card_movements
+         set amount = coalesce(nullif((p_patch->>'transfer_amount')::numeric, 0),
+                               (p_patch->>'paid_transfer')::numeric, 0)
+       where sale_id = p_sale_id and movement_type = 'SALE';
+    exception when others then
+      null;  -- la venta ya está corregida; el movimiento se puede ajustar a mano
+    end;
+  end if;
+
+  return jsonb_build_object('ok', true, 'stock_changes', v_changes);
+end;
+$$;
+
+revoke all on function public.edit_sale(text, jsonb, uuid, text) from public;
+grant execute on function public.edit_sale(text, jsonb, uuid, text) to anon, authenticated;
+
+-- ############################################################
+-- ## v5.52.0 · El EURO va a su valor oficial (sin margen)
+-- ############################################################
+-- El margen (+10 / +20 MN o %) es solo del USD. La app ya no lo aplica al EUR;
+-- aquí se deja en 0 también en la base (y por defecto) para que no confunda.
+alter table public.rate_config alter column markup_eur set default 0;
+update public.rate_config set markup_eur = 0 where markup_eur is distinct from 0;
 
 notify pgrst, 'reload schema';

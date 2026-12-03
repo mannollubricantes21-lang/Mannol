@@ -46,6 +46,7 @@ export const CORE_ASSETS = [
   "js/pwa-install.js",
   "js/rate-age.js",
   "js/rate-mode.js",
+  "js/sale-edit.js", // v5.52.0: editar venta (lo usa el Historial)
   "js/sales-stats.js",
   "js/seller-earnings.js",
   "js/store.js",
@@ -66,6 +67,7 @@ export const CORE_ASSETS = [
   "js/views/appearance-dialog.js",
   "js/views/dashboard.js",
   "js/views/home.js",
+  "js/views/manager-picker.js", // v5.52.0: gestor con botones (venta e historial)
   "js/views/pin-login.js",
   "js/views/user-login.js",
   "js/views/warehouse-interior.js", // ESTÁTICO: venta por PIN al instante

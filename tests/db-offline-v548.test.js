@@ -87,7 +87,7 @@ describe("db.js sin red / con datos mock (Fase 3)", () => {
     expect(r.source).toBe("manual");
     expect(r.forcedManual).toBe(true);
     expect(r.usd).toBe(470); // 460 + margen fijo 10
-    expect(r.eur).toBe(510); // 500 + 10
+    expect(r.eur).toBe(500); // EUR oficial: sin margen
   });
 
   it("MODO MANUAL manda aunque exista una última tasa del API más vieja", async () => {
@@ -101,7 +101,7 @@ describe("db.js sin red / con datos mock (Fase 3)", () => {
     const r = await getTodayRates();
     expect(r.source).toBe("api");
     expect(r.usd).toBe(430);
-    expect(r.eur).toBe(490);
+    expect(r.eur).toBe(480); // EUR oficial: sin margen
   });
 
   it("los valores de fábrica/en muestra no son tasa real: fallback sin inventar", async () => {

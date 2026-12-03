@@ -21,6 +21,15 @@ export function applyMarkup(rawRate, mode, markup) {
   return rawRate + markup; // FIXED
 }
 
+/**
+ * v5.52.0: el EURO va a su valor OFICIAL (el de elTOQUE o el manual), SIN
+ * margen: el +10 / +20 es solo del USD. null si la tasa no vale.
+ */
+export function officialEur(rawRate) {
+  if (!rawRate || rawRate <= 0 || !Number.isFinite(rawRate)) return null;
+  return Number(rawRate);
+}
+
 const okRate = (v) => Number.isFinite(v) && v > 100 && v < 3000;
 
 // v5.39.0: 320 / 345 son los valores de fábrica de «tasa manual» y 305 / 332
@@ -53,6 +62,6 @@ export function computeManualUsdEur(cfg) {
   const rawEur = realManual(cfg.manualEurRate, FACTORY_MANUAL.eur);
   const usd = applyMarkup(rawUsd, cfg.markupMode, cfg.markupUsd);
   if (!usd) return null;
-  const eur = (rawEur && applyMarkup(rawEur, cfg.markupMode, cfg.markupEur)) || usd;
+  const eur = (rawEur && officialEur(rawEur)) || usd;
   return { usd, eur, rawUsd, rawEur };
 }

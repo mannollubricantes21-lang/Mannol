@@ -229,7 +229,7 @@ import { slugify, normalizeKey } from "./catalog-facets.js";
 import { readQueue, subscribeQueue, mergePendingSales, applyPendingToStock } from "./offline-queue.js";
 import { recordDataOk } from "./data-freshness.js"; // v5.17: frescura de datos para el banner de estado
 // v5.47.0: modo manual de tasas (puras, en su propio módulo para probarlas)
-import { applyMarkup, realManual, FACTORY_MANUAL, manualOverrideActive, computeManualUsdEur } from "./rate-mode.js";
+import { applyMarkup, officialEur, realManual, FACTORY_MANUAL, manualOverrideActive, computeManualUsdEur } from "./rate-mode.js";
 
 const noopUnsub = () => {};
 
@@ -2491,6 +2491,34 @@ export async function updateSaleDate(saleId, newCreatedAtMs) {
 }
 
 /**
+ * v5.52.0: edita una venta ya registrada (RPC edit_sale): productos, gestor,
+ * nota, total, cobro y comisiones, y ajusta el stock del almacén de la venta
+ * en la misma transacción. `patch` viene de buildEditPatch (js/sale-edit.js).
+ * @param {string} saleId
+ * @param {object} patch  columnas de `sales` en snake_case
+ * @param {{id?:string, displayName?:string}} [user]
+ * @returns {Promise<{ok:boolean, stock_changes?:number}>}
+ */
+export async function editSale(saleId, patch, user = {}) {
+  const s = await sb();
+  if (!s) throw new Error("Sin conexión: conéctate para editar la venta.");
+  const { data, error } = await s.client.rpc("edit_sale", {
+    p_sale_id: saleId,
+    p_patch: patch,
+    p_user_id: nullIfNotUuid(user?.id),
+    p_user_name: user?.displayName || null,
+  });
+  if (error) {
+    if (error.code === "PGRST202" || /edit_sale/.test(error.message || "") && /function|schema cache/i.test(error.message || "")) {
+      throw new Error("Falta ejecutar el SQL nuevo: abre supabase/instalar.sql en Supabase y ejecútalo completo.");
+    }
+    const m = /MANNOL_EDIT: (.*)/.exec(error.message || "");
+    throw new Error(m ? m[1] : (error.message || "No se pudo guardar la edición"));
+  }
+  return data || { ok: true };
+}
+
+/**
  * @param {string} saleId
  * @param {string} reason
  * @returns {Promise<void>}
@@ -2624,7 +2652,7 @@ async function ratesFromTasa(tasa, config) {
   const cfg = config || await getRateConfig();
   const appliedUsd = applyMarkup(tasa.usd, cfg.markupMode, cfg.markupUsd) || tasa.usd;
   const rawEur = tasa.eur || cfg.lastEurRate || null;
-  const appliedEur = (rawEur && applyMarkup(rawEur, cfg.markupMode, cfg.markupEur)) || realManual(cfg.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
+  const appliedEur = (rawEur && officialEur(rawEur)) || realManual(cfg.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
   const t = tasa.updatedAt || Date.now();
   const row = (currency, rateUSD) => ({ id: currency, currency, rateUSD, source: "eltoque", updatedAt: t });
   return [row("USD", 1), row("MN", 1 / appliedUsd), row("EUR", appliedEur / appliedUsd), row("TRANSFERENCIA", 1 / appliedUsd)];
@@ -2661,7 +2689,7 @@ async function ensureMnRate(list) {
     const usd = applyMarkup(lastUsd || manualUsd, cfg.markupMode, cfg.markupUsd);
     if (!okRate(usd)) return (list || []).filter((r) => !isManualRow(r)); // sin tasa real: sin MN (no se cobra con una inventada)
     const rawEur = last.eur || realManual(cfg.manualEurRate, FACTORY_MANUAL.eur);
-    const eur = (rawEur && applyMarkup(rawEur, cfg.markupMode, cfg.markupEur)) || usd;
+    const eur = (rawEur && officialEur(rawEur)) || usd;
     const t = cfg.lastSyncAt || Date.now();
     const source = lastUsd ? "api" : "manual";
     const row = (currency, rateUSD) => ({ id: currency, currency, rateUSD, source, updatedAt: t });
@@ -2687,7 +2715,7 @@ export async function getTodayRates() {
       lastSyncAt: cfg0.lastSyncAt,
       markupMode: cfg0.markupMode,
       markupUsd: cfg0.markupUsd,
-      markupEur: cfg0.markupEur,
+      markupEur: 0,
     };
   }
   // v5.37.0: si GitHub publicó una tasa más nueva que la guardada, manda esa
@@ -2696,14 +2724,14 @@ export async function getTodayRates() {
     const rawEur = tasa.eur || cfg0.lastEurRate || null;
     return {
       usd: applyMarkup(tasa.usd, cfg0.markupMode, cfg0.markupUsd),
-      eur: rawEur ? applyMarkup(rawEur, cfg0.markupMode, cfg0.markupEur) : cfg0.manualEurRate,
+      eur: rawEur ? officialEur(rawEur) : cfg0.manualEurRate,
       rawUsd: tasa.usd,
       rawEur,
       source: "api",
       lastSyncAt: tasa.updatedAt,
       markupMode: cfg0.markupMode,
       markupUsd: cfg0.markupUsd,
-      markupEur: cfg0.markupEur,
+      markupEur: 0,
     };
   }
 
@@ -2728,14 +2756,14 @@ export async function getTodayRates() {
   if (last.usd && last.eur) {
     return {
       usd: applyMarkup(last.usd, reloaded.markupMode, reloaded.markupUsd),
-      eur: applyMarkup(last.eur, reloaded.markupMode, reloaded.markupEur),
+      eur: officialEur(last.eur),
       rawUsd: last.usd,
       rawEur: last.eur,
       source: "api",
       lastSyncAt: reloaded.lastSyncAt,
       markupMode: reloaded.markupMode,
       markupUsd: reloaded.markupUsd,
-      markupEur: reloaded.markupEur,
+      markupEur: 0,
     };
   }
   // Fallback manual (último recurso: ni tabla ni tasa.json ni elToque).
@@ -2743,7 +2771,7 @@ export async function getTodayRates() {
   const fbUsd = realManual(reloaded.manualUsdRate, FACTORY_MANUAL.usd);
   const fbEur = realManual(reloaded.manualEurRate, FACTORY_MANUAL.eur);
   const fbUsdApplied = applyMarkup(fbUsd, reloaded.markupMode, reloaded.markupUsd);
-  const fbEurApplied = (fbEur && applyMarkup(fbEur, reloaded.markupMode, reloaded.markupEur)) || fbUsdApplied;
+  const fbEurApplied = (fbEur && officialEur(fbEur)) || fbUsdApplied;
   return {
     usd: fbUsdApplied,
     eur: fbEurApplied,
@@ -2753,7 +2781,7 @@ export async function getTodayRates() {
     lastSyncAt: reloaded.lastSyncAt,
     markupMode: reloaded.markupMode,
     markupUsd: reloaded.markupUsd,
-    markupEur: reloaded.markupEur,
+    markupEur: 0,
   };
 }
 
@@ -2824,6 +2852,9 @@ export async function saveRateConfig(config) {
     if (error) throw error;
   } catch (err) {
     console.error("saveRateConfig failed:", err);
+    // v5.52.0: antes el error se tragaba y Admin → Tasas decía «Guardado»
+    // aunque no se hubiera guardado (el margen se quedaba en +10). Ahora avisa.
+    throw new Error(`No se pudo guardar la configuración de tasas${err?.message ? ` (${err.message})` : ""}`);
   }
 }
 // applyMarkup vive en js/rate-mode.js (import arriba) — v5.47.0
@@ -2841,7 +2872,7 @@ export async function syncRatesFromElToque() {
     await saveRate({ id: "MN", currency: "MN", rateUSD: 1 / manual.usd, source: "manual", updatedAt: now });
     await saveRate({ id: "EUR", currency: "EUR", rateUSD: manual.eur / manual.usd, source: "manual", updatedAt: now });
     await saveRate({ id: "TRANSFERENCIA", currency: "TRANSFERENCIA", rateUSD: 1 / manual.usd, source: "manual", updatedAt: now });
-    await saveRateConfig({ lastSyncAt: now, lastUsdRate: manual.rawUsd, lastEurRate: manual.rawEur });
+    await saveRateConfig({ lastSyncAt: now, lastUsdRate: manual.rawUsd, lastEurRate: manual.rawEur }).catch((e) => console.warn("[tasas]", e.message));
     return { source: "manual", usd: manual.rawUsd, eur: manual.rawEur, forced: true };
   }
   let newUsd = null;
@@ -2892,10 +2923,10 @@ export async function syncRatesFromElToque() {
     lastUsdRate: okRate(newUsd) ? newUsd : keep.usd,
     lastEurRate: okRate(newEur) ? newEur : keep.eur,
   };
-  await saveRateConfig(update);
+  await saveRateConfig(update).catch((e) => console.warn("[tasas]", e.message));
 
   const appliedUsd = applyMarkup(update.lastUsdRate, config.markupMode, config.markupUsd);
-  const appliedEur = (update.lastEurRate && applyMarkup(update.lastEurRate, config.markupMode, config.markupEur)) || realManual(config.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
+  const appliedEur = (update.lastEurRate && officialEur(update.lastEurRate)) || realManual(config.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
   await saveRate({ id: "USD", currency: "USD", rateUSD: 1, source, updatedAt: now });
   await saveRate({ id: "MN", currency: "MN", rateUSD: 1 / appliedUsd, source, updatedAt: now });
   await saveRate({ id: "EUR", currency: "EUR", rateUSD: appliedEur / appliedUsd, source, updatedAt: now });
@@ -2912,7 +2943,7 @@ export async function syncElToqueRates(markup) {
   const usd = result.usd;
   const eur = result.eur || usd;
   const appliedUsd = applyMarkup(usd, config.markupMode, config.markupUsd) || usd;
-  const appliedEur = (result.eur && applyMarkup(eur, config.markupMode, config.markupEur)) || realManual(config.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
+  const appliedEur = (result.eur && officialEur(eur)) || realManual(config.manualEurRate, FACTORY_MANUAL.eur) || appliedUsd;
   const now = Date.now();
   return [
     { id: "USD", currency: "USD", rateUSD: 1, source: result.source, updatedAt: now },

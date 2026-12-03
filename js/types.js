@@ -49,7 +49,7 @@ export const DEFAULT_RATE_CONFIG = {
   apiToken: null,
   markupMode: "PERCENT",
   markupUsd: 5,
-  markupEur: 5,
+  markupEur: 0,
   manualUsdRate: 320,
   manualEurRate: 345,
   lastSyncAt: null,

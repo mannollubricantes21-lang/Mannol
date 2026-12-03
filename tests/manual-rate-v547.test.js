@@ -41,10 +41,10 @@ describe("rate-mode: helpers puros", () => {
     expect(manualOverrideActive(undefined)).toBe(false);
   });
 
-  it("computeManualUsdEur: margen fijo aplicado a USD y EUR", () => {
+  it("computeManualUsdEur: margen fijo solo al USD (el EUR va oficial)", () => {
     const r = computeManualUsdEur({ forceManual: true, manualUsdRate: 420, manualEurRate: 450, markupMode: "FIXED", markupUsd: 10, markupEur: 10 });
     expect(r.usd).toBe(430);
-    expect(r.eur).toBe(460);
+    expect(r.eur).toBe(450);
     expect(r.rawUsd).toBe(420);
     expect(r.rawEur).toBe(450);
   });

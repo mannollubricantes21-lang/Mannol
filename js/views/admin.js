@@ -5832,7 +5832,7 @@ export function mountAdminView(container, navigateOrUser) {
                 <span class="text-sm font-semibold">Rápido:</span>
                 <button type="button" class="btn btn-secondary btn-sm" data-markup-fixed="10">+10 MN</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-markup-fixed="20">+20 MN</button>
-                <span class="text-xs text-muted">(fijo, por cada USD y EUR; luego «Guardar»)</span>
+                <span class="text-xs text-muted">(fijo, por cada USD; luego «Guardar»)</span>
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div><label class="label label-xs">Modo</label>
@@ -5845,7 +5845,7 @@ export function mountAdminView(container, navigateOrUser) {
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div><label class="label label-xs" id="r-lblUsd">${config.markupMode === "PERCENT" ? "% sobre USD" : "MN extra por USD"}</label><input class="input" type="number" step="0.1" id="r-markupUsd" value="${config.markupUsd}" /></div>
-                <div><label class="label label-xs" id="r-lblEur">${config.markupMode === "PERCENT" ? "% sobre EUR" : "MN extra por EUR"}</label><input class="input" type="number" step="0.1" id="r-markupEur" value="${config.markupEur}" /></div>
+                <div><label class="label label-xs">EUR</label><div class="text-xs text-muted" style="padding:0.6rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius)">Valor oficial de elTOQUE, sin margen</div></div>
               </div>
             </div>
           </div>
@@ -5893,7 +5893,6 @@ export function mountAdminView(container, navigateOrUser) {
       const syncMarkupLabels = () => {
         const pct = content.querySelector("#r-markupMode").value === "PERCENT";
         content.querySelector("#r-lblUsd").textContent = pct ? "% sobre USD" : "MN extra por USD";
-        content.querySelector("#r-lblEur").textContent = pct ? "% sobre EUR" : "MN extra por EUR";
       };
       content.querySelector("#r-markupMode").addEventListener("change", syncMarkupLabels);
       // v5.47.0: vista previa de las tasas manuales ya CON el margen aplicado
@@ -5907,9 +5906,9 @@ export function mountAdminView(container, navigateOrUser) {
           if (!Number.isFinite(v) || v <= 0) return "—";
           return (mode === "PERCENT" ? v * (1 + mk(mkId) / 100) : v + mk(mkId)).toFixed(2);
         };
-        el.innerHTML = `Con el margen actual: <strong>1 USD = ${fmt("r-manualUsd", "r-markupUsd")} MN</strong> · <strong>1 EUR = ${fmt("r-manualEur", "r-markupEur")} MN</strong>`;
+        el.innerHTML = `Con el margen actual: <strong>1 USD = ${fmt("r-manualUsd", "r-markupUsd")} MN</strong> · <strong>1 EUR = ${(parseFloat(content.querySelector("#r-manualEur").value) > 0 ? parseFloat(content.querySelector("#r-manualEur").value).toFixed(2) : "—")} MN</strong> (oficial, sin margen)`;
       };
-      ["r-manualUsd", "r-manualEur", "r-markupUsd", "r-markupEur"].forEach((id) =>
+      ["r-manualUsd", "r-manualEur", "r-markupUsd"].forEach((id) =>
         content.querySelector(`#${id}`).addEventListener("input", updateManualPreview));
       content.querySelector("#r-markupMode").addEventListener("change", updateManualPreview);
       updateManualPreview();
@@ -5917,7 +5916,6 @@ export function mountAdminView(container, navigateOrUser) {
         content.querySelector("#r-markupMode").value = "FIXED";
         syncMarkupLabels();
         content.querySelector("#r-markupUsd").value = b.dataset.markupFixed;
-        content.querySelector("#r-markupEur").value = b.dataset.markupFixed;
       }));
       content.querySelector("#sync-now").addEventListener("click", async () => {
         syncing = true;
@@ -5946,7 +5944,7 @@ export function mountAdminView(container, navigateOrUser) {
           apiToken: content.querySelector("#r-apiToken").value || null,
           markupMode: content.querySelector("#r-markupMode").value,
           markupUsd: parseFloat(content.querySelector("#r-markupUsd").value) || 0,
-          markupEur: parseFloat(content.querySelector("#r-markupEur").value) || 0,
+          markupEur: 0, // el EUR va a su valor oficial, sin margen
           manualUsdRate: sanitizeManual(content.querySelector("#r-manualUsd").value),
           manualEurRate: sanitizeManual(content.querySelector("#r-manualEur").value),
           forceManual: content.querySelector("#r-forceManual").checked,
@@ -5957,6 +5955,13 @@ export function mountAdminView(container, navigateOrUser) {
         btn.disabled = true;
         try {
           await saveRateConfig(data);
+          // v5.52.0: comprobar que de verdad quedó (antes «guardaba» sin guardar y se quedaba el +10)
+          if (navigator.onLine !== false) {
+            const check = await getRateConfig();
+            if (Number(check.markupUsd) !== Number(data.markupUsd) || check.markupMode !== data.markupMode) {
+              throw new Error(`el margen quedó en ${check.markupUsd} y no en ${data.markupUsd}; ejecuta supabase/instalar.sql y vuelve a guardar`);
+            }
+          }
           // v5.47.0: publica ya las filas de tasas (manuales si el modo está
           // activo, del API si no) para que los equipos no esperen su refresco
           try { await syncRatesFromElToque(); } catch {}
