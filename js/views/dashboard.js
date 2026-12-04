@@ -167,7 +167,6 @@ export function mountDashboardView(container, navigate) {
           </div>
           <div class="whh-rates" role="status" aria-label="Tasas del día">
             ${rateChip("USD", rates.usdInMN, rateSrcReal(state.rates?.["MN"]))}
-            ${rateChip("EUR", rates.eurInMN, rateSrcReal(state.rates?.["EUR"]))}
           </div>
         </header>` : "";
 
@@ -685,10 +684,10 @@ export function mountDashboardView(container, navigate) {
     function buildTodayClosureCard(todaySales, warehouse) {
       if (todaySales.length === 0) return "";
       const stats = computeClosureStats(todaySales, {});
-      const CURR_FMT = { USD: "USD", MN: "MN", EUR: "EUR", TRANSFERENCIA: "USD" };
-      const CURR_LABEL = { USD: "USD", MN: "MN", EUR: "EUR", TRANSFERENCIA: "Transf." };
-      const CURR_COLOR = { USD: "var(--accent-usd)", MN: "var(--accent-mn)", EUR: "var(--accent-eur)", TRANSFERENCIA: "var(--accent-transfer)" };
-      const activeCurrs = ["USD", "MN", "EUR", "TRANSFERENCIA"]
+      const CURR_FMT = { USD: "USD", MN: "MN", TRANSFERENCIA: "USD" };
+      const CURR_LABEL = { USD: "USD", MN: "MN", TRANSFERENCIA: "Transf." };
+      const CURR_COLOR = { USD: "var(--accent-usd)", MN: "var(--accent-mn)", TRANSFERENCIA: "var(--accent-transfer)" };
+      const activeCurrs = ["USD", "MN", "TRANSFERENCIA"]
         .filter((c) => stats.byCurrency[c].count > 0 || stats.byCurrency[c].amount > 0);
       return `
         <div class="card" style="grid-column: 1 / -1">
@@ -772,7 +771,6 @@ export function mountDashboardView(container, navigate) {
       const data = [
         { label: "USD", value: byCurrency.USD, color: COLORS.usd },
         { label: "MN", value: byCurrency.MN, color: COLORS.mn },
-        { label: "EUR", value: byCurrency.EUR, color: COLORS.eur },
         { label: "Transferencia", value: byCurrency.TRANSFERENCIA, color: COLORS.transfer },
       ].filter((d) => d.value > 0);
       const total = data.reduce((s, d) => s + d.value, 0);

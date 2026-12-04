@@ -210,7 +210,7 @@ export async function main({ env = process.env, fetchFn = fetch, log = console.l
       throw new Error(failureHint(e.message, e2.message));
     }
   }
-  log(`Tasa ${t.source}: USD ${t.usd}${reasonable(t.eur) ? ` · EUR ${t.eur}` : ""}`);
+  log(`Tasa ${t.source}: USD ${t.usd}`);
 
   const nowIso = new Date().toISOString();
   const prevFile = await readTasa(tasaPath);
@@ -221,12 +221,13 @@ export async function main({ env = process.env, fetchFn = fetch, log = console.l
   const prevUsd = Number(prevFile?.usd) || Number(cfg.last_usd_rate);
   const prevEur = Number(prevFile?.eur) || Number(cfg.last_eur_rate);
   const eur = reasonable(t.eur) ? t.eur : (reasonable(prevEur) ? prevEur : null);
-  const isNew = changed(prevUsd, t.usd) || (reasonable(t.eur) && changed(prevEur, t.eur));
+  // v5.52.1: solo el USD dispara un cambio (el euro ya no se usa en la app)
+  const isNew = changed(prevUsd, t.usd);
 
   // 1) tasa.json junto a la app (GitHub lo publica con la web). Solo si cambió.
   if (isNew || !prevFile) {
     await writeTasa(tasaPath, { usd: t.usd, eur, source: t.source, updatedAt: nowIso });
-    log(`tasa.json actualizado (USD ${t.usd}${eur ? ` · EUR ${eur}` : ""}).`);
+    log(`tasa.json actualizado (USD ${t.usd}).`);
   }
 
   // 2) Supabase (opcional, si pusiste sus secretos)
@@ -240,14 +241,14 @@ export async function main({ env = process.env, fetchFn = fetch, log = console.l
     appliedUsd = built.appliedUsd; appliedEur = built.appliedEur;
     await supa(fetchFn, url, key, "rates?on_conflict=currency", { method: "POST", prefer: "resolution=merge-duplicates,return=minimal", body: built.rows });
     await supa(fetchFn, url, key, "settings?id=eq.global", { method: "PATCH", prefer: "return=minimal", body: { last_rate_sync: nowIso } }).catch((e) => log("⚠️ settings:", e.message));
-    log(`Supabase al día. Al cliente: USD ${Math.round(appliedUsd)} MN · EUR ${Math.round(appliedEur)} MN`);
+    log(`Supabase al día. Al cliente: USD ${Math.round(appliedUsd)} MN`);
   }
 
   if (isNew) {
     const arrow = reasonable(prevUsd) ? (t.usd > prevUsd ? "⬆️" : "⬇️") : "💱";
     await telegram(fetchFn, env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID,
-      `${arrow} <b>Tasa MANNOL</b>\nelTOQUE: USD <b>${Math.round(t.usd)}</b>${reasonable(prevUsd) ? ` (antes ${Math.round(prevUsd)})` : ""}${reasonable(t.eur) ? ` · EUR <b>${Math.round(t.eur)}</b>` : ""}` +
-      (appliedUsd ? `\nAl cliente: USD <b>${Math.round(appliedUsd)} MN</b> · EUR <b>${Math.round(appliedEur)} MN</b>` : ""));
+      `${arrow} <b>Tasa MANNOL</b>\nelTOQUE: USD <b>${Math.round(t.usd)}</b>${reasonable(prevUsd) ? ` (antes ${Math.round(prevUsd)})` : ""}` +
+      (appliedUsd ? `\nAl cliente: USD <b>${Math.round(appliedUsd)} MN</b>` : ""));
     log("Cambio de tasa: aviso enviado (si Telegram está configurado).");
   } else {
     log("Sin cambio visible de tasa.");

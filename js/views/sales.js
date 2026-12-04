@@ -18,6 +18,7 @@ import { buildCatalogFacets, filterCatalog, NO_CATEGORY, sortOutOfStockLast } fr
 import { roundCents, rateUSD, usdToNative, summarizeMultiPayment, billPresetsFor, normalizePaymentPreference, applyMnSurcharge, mixRestInMN } from "../payment-utils.js";
 import { getDataAgeMs, formatDataAge } from "../data-freshness.js"; // v5.17: «stock de hace X min»
 import { rateAgeMs, rateAgeChipHtml } from "../rate-age.js"; // v5.45.0: edad de la tasa
+import { acquireRegisterLock, releaseRegisterLock, markRegistered, clearRegistered } from "../register-guard.js"; // v5.52.2
 import { openManagerPicker, managerShortName } from "./manager-picker.js"; // v5.52.0: gestor con botones
 
 const CURRENCY_META = {
@@ -358,7 +359,6 @@ export function mountSalesView(container, navigate) {
           if (!top.length) return;
           topSellerIds = top.map((t) => t.productId);
           try { localStorage.setItem(topKey, JSON.stringify({ ts: Date.now(), ids: topSellerIds })); } catch {}
-          paintTopSellers(); // v5.19.0: solo los chips, sin redibujar todo
         })
         .catch(() => {});
     }
@@ -473,9 +473,8 @@ export function mountSalesView(container, navigate) {
                  (antes cada tecla re-renderizaba TODO y había que devolver el foco a mano) -->
             <div id="quick-results" style="position:absolute;left:0;right:0;top:calc(100% + 0.25rem);z-index:30;display:none;flex-direction:column;gap:0.25rem;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-lg);padding:0.375rem;box-shadow:var(--shadow-md);max-height:16rem;overflow-y:auto"></div>
           </div>
-              <!-- v5.27.0: los productos se ven al abrir el catálogo; aquí solo
-                   los más vendidos para añadir con un toque -->
-              <div data-top-sellers-zone></div>
+              <!-- v5.27.0: los productos se ven al abrir el catálogo.
+                   v5.52.1: se quitó la fila «Más vendidos» (el ranking sigue ordenando el catálogo) -->
             </div>
           </section>
           <!-- v5.27.0: lo que va en la venta (cantidad editable, quitar) -->
@@ -634,7 +633,6 @@ export function mountSalesView(container, navigate) {
     wireEvents();
     paintHeaderBadges();
     paintQuickResults();
-    paintTopSellers();
     paintProductList();
     setupCheckoutBar();
   }
@@ -782,15 +780,6 @@ export function mountSalesView(container, navigate) {
     }));
   }
 
-  function paintTopSellers() {
-    const zone = container.querySelector("[data-top-sellers-zone]");
-    if (!zone) return;
-    zone.innerHTML = renderTopSellers();
-    zone.querySelectorAll("[data-top-add]").forEach((btn) => {
-      btn.addEventListener("click", () => addProduct(btn.dataset.topAdd));
-    });
-  }
-
   // Textos de stock de las líneas del carrito (el precio es el fijado al añadir)
   function paintCartStock() {
     container.querySelectorAll("[data-cart-stock]").forEach((el) => {
@@ -819,7 +808,6 @@ export function mountSalesView(container, navigate) {
   function refreshLiveData() {
     paintHeaderBadges();
     paintQuickResults();
-    paintTopSellers();
     paintProductList();
     paintCartStock();
     paintCatalogBadge();
@@ -1091,8 +1079,6 @@ export function mountSalesView(container, navigate) {
     }
     const scanSaleBtn = container.querySelector("#scan-sale-btn");
     if (scanSaleBtn) scanSaleBtn.addEventListener("click", openSaleScanner);
-    // v5.19.0: los chips «Más vendidos» y los resultados rápidos los une su
-    // pintor (paintTopSellers / paintQuickResults), que es quien los redibuja.
 
     // v5.4.0: calculadora de vuelto (actualiza solo la línea, sin re-render)
     // v5.18.0: helpers compartidos — el teclado de billetes usa los mismos
@@ -1264,7 +1250,7 @@ export function mountSalesView(container, navigate) {
 
     // Register sale
     const registerBtn = container.querySelector("#register-sale-btn");
-    if (registerBtn) registerBtn.addEventListener("click", handleRegister);
+    if (registerBtn) registerBtn.addEventListener("click", () => handleRegister());
 
     // Cancel
     const cancelBtn = container.querySelector("#cancel-sale-btn");
@@ -1538,37 +1524,12 @@ export function mountSalesView(container, navigate) {
     renderCatalogList();
   }
 
-  // v5.10.0: chips "Más vendidos" (solo con stock; un toque = +1 unidad)
+  // v5.10.0: nombre corto del producto (sin la marca delante)
   function shortProductName(p) {
     const name = p.name || "";
     const brand = (p.brand || "").trim();
     return brand && name.toLowerCase().startsWith(brand.toLowerCase() + " ") ? name.slice(brand.length + 1) : name;
   }
-  function renderTopSellers() {
-    const tops = topSellerIds
-      .map((id) => products.find((p) => p.id === id))
-      .filter((p) => p && getStockQty(p.id) > 0)
-      .slice(0, 6);
-    if (!tops.length) return "";
-    return `
-      <div class="top-sellers">
-        <span class="top-sellers-label">${icon("flame", 13)} Más vendidos</span>
-        <div class="top-sellers-row" role="group" aria-label="Más vendidos: toca para añadir">
-          ${tops.map((p) => {
-            const inCart = cart.find((i) => i.productId === p.id)?.quantity || 0;
-            return `
-              <!-- v5.39.4 (2.5.3): sin aria-label, el contenido visible nombra el chip -->
-              <button type="button" class="top-chip ${inCart ? "in-cart" : ""}" data-top-add="${esc(p.id)}">
-                <span class="top-chip-name">${esc(shortProductName(p))}</span>
-                <span class="top-chip-meta">${formatMoney(p.salePrice, "USD")}</span>
-                ${inCart ? `<span class="top-chip-qty" aria-hidden="true">${inCart}</span>` : ""}
-              </button>`;
-          }).join("")}
-        </div>
-      </div>
-    `;
-  }
-
   // v5.10.0: escanear códigos de barras para la venta
   // v5.50.0: lee UNA SOLA VEZ y cierra la cámara — después pide la cantidad
   // deseada (openSaleQtyDialog). Antes seguía escaneando tras cada lectura y
@@ -1744,7 +1705,7 @@ export function mountSalesView(container, navigate) {
       onAction: () => {
         const still = getPendingSales().find((x) => x.clientRef === sale.clientRef);
         if (!still || still.uploading || !discardQueuedSale(sale.id)) {
-          toast("La venta ya se subió: anúlala desde Historial si hace falta", "warning", 5000);
+          toast("La venta ya se está subiendo o se subió: no se puede deshacer. Si hace falta, anúlala desde Historial", "warning", 6000);
           return;
         }
         undoSnapshot.restore();
@@ -1763,7 +1724,6 @@ export function mountSalesView(container, navigate) {
   //   (+ la nube rechaza una venta idéntica del mismo vendedor en ±10 s)
   let registering = false;
   let attempt = null;        // { fp, ref } del intento en curso
-  let lastRegistered = null; // { fp, at } de la última venta guardada
   function saleFingerprint() {
     const whId = store.getState().currentWarehouse?.id || "";
     const lines = cart.map((i) => `${i.productId}:${i.quantity}:${i.unitPrice}`).sort().join("|");
@@ -1791,13 +1751,19 @@ export function mountSalesView(container, navigate) {
     attempt = null;
     try { saveDraft(); } catch { /* el borrador se limpia en el próximo render */ }
   }
-  async function handleRegister() {
+  async function handleRegister(force = false) {
     if (registering) return;
-    // Capa 3: una venta idéntica a la que se acaba de guardar (≤10 s) pide confirmación
+    // Capa 3 (guardada en el equipo → vale entre pestañas y al reabrir la pantalla):
+    //  · la misma venta ya se está registrando → se ignora el toque
+    //  · la misma venta se acaba de registrar (≤10 s) → pide confirmar
     const fp = saleFingerprint();
-    if (lastRegistered && lastRegistered.fp === fp && Date.now() - lastRegistered.at < 10000) {
-      lastRegistered = null;
-      confirmDialog("Acabas de registrar una venta idéntica hace unos segundos. ¿Registrar otra igual?", () => handleRegister());
+    const guard = acquireRegisterLock(fp, { force: force === true });
+    if (!guard.ok) {
+      if (guard.reason === "recent") {
+        confirmDialog("Acabas de registrar una venta idéntica hace unos segundos. ¿Registrar otra igual?", () => handleRegister(true));
+      } else {
+        toast("Esta venta ya se está registrando…", "info", 2500);
+      }
       return;
     }
     registering = true;
@@ -1813,6 +1779,7 @@ export function mountSalesView(container, navigate) {
       toast(`No se pudo registrar la venta (${err?.message || "error inesperado"}). Revisa los datos e inténtalo de nuevo.`, "error", 7000);
     } finally {
       registering = false;
+      releaseRegisterLock();
       const b = container.querySelector("#register-sale-btn");
       if (b) {
         b.removeAttribute("aria-busy");
@@ -2122,12 +2089,12 @@ export function mountSalesView(container, navigate) {
     // La venta YA está guardada: se limpia el formulario (y el borrador) antes
     // que nada, para que ningún fallo visual deje el carrito lleno y se
     // pueda registrar otra vez por error.
-    lastRegistered = { fp, at: Date.now() };
+    markRegistered(fp);
     resetSaleForm();
     // v5.20.0: sin ventana de «Compartir / Copiar / Cerrar» — solo un aviso
     // que no bloquea, con «Deshacer» unos segundos. Se sigue vendiendo al momento.
     try {
-      showUndoToast(sale, { restore() { lastRegistered = null; undoSnapshot.restore(); } }, doneMsg, online ? "success" : "info");
+      showUndoToast(sale, { restore() { clearRegistered(); undoSnapshot.restore(); } }, doneMsg, online ? "success" : "info");
     } catch (err) { console.warn("[Ventas] aviso de venta:", err); }
     render();
     // Subir ya (sin espera escalonada). Si falla, queda en cola y se reintenta.

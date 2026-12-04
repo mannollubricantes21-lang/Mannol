@@ -3,11 +3,11 @@
 // =====================================================
 
 import { getStore } from "../store.js";
-import { subscribeSales, updateSaleStatus, updateSaleDate, editSale, listProducts, listStock, listManagers } from "../db.js";
+import { subscribeSales, updateSaleStatus, updateSaleDate, editSale, voidSale, listProducts, listStock, listManagers } from "../db.js";
 import { salesOfSeller } from "../seller-earnings.js";
 import { summarizeSaleItems } from "../sales-stats.js";
 import { formatMoney, formatDate, formatDateShort, formatWhen, CURRENCY_LABELS, STATUS_LABELS, skeletonStatCard, skeletonRow } from "../currency.js";
-import { toast, icon, showModal, closeModal, esc, copyText, openWhatsApp } from "../ui.js";
+import { toast, icon, showModal, closeModal, esc, copyText, openWhatsApp, confirmDialog } from "../ui.js";
 import { buildTicketText, mnRateLabel, paymentSummary } from "../ticket.js";
 import { exportToCSV } from "../csv-export.js";
 import { notifySaleCompleted } from "../push-notify.js";
@@ -503,7 +503,7 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
     };
 
     const rowsHtml = () => {
-      if (!items.length) return `<p class="se-warn">${icon("alertTriangle", 14)} La venta no puede quedar sin productos. Si fue un error completo, cancélala desde el detalle (gestor/admin).</p>`;
+      if (!items.length) return `<p class="se-warn">${icon("alertTriangle", 14)} La venta no puede quedar sin productos. Si toda la venta fue un error, usa «Borrar venta».</p>`;
       return items.map((it, i) => `
         <div class="se-row">
           <div>
@@ -578,6 +578,7 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
           <div class="se-summary" data-se-summary>${summaryHtml()}</div>
         </div>`,
       footer: `
+        <button class="btn btn-outline se-remove" type="button" data-se-void style="margin-right:auto">${icon("trash", 14)} Borrar venta</button>
         <button class="btn btn-outline" type="button" data-se-cancel>Cancelar</button>
         <button class="btn btn-primary" type="button" data-se-save>${icon("check", 14)} Guardar cambios</button>`,
     });
@@ -639,6 +640,26 @@ export function mountSalesHistoryView(container, navigate, opts = {}) {
     root().querySelector("#se-search")?.addEventListener("input", (e) => { query = e.target.value; paintResults(); });
     root().querySelector("#se-note")?.addEventListener("input", (e) => { note = e.target.value; refreshSave(); });
     document.querySelector("[data-se-cancel]")?.addEventListener("click", close);
+    // v5.52.1: el vendedor puede borrar una venta que está mal (queda cancelada con rastro)
+    document.querySelector("[data-se-void]")?.addEventListener("click", () => {
+      if (saving) return;
+      confirmDialog(
+        `¿Borrar la venta <strong>${esc(sale.code)}</strong>? Se devuelve el stock y deja de contar en los totales. Queda registrada como cancelada.`,
+        async () => {
+          saving = true;
+          try {
+            await voidSale(sale.id, `Borrada desde Editar venta por ${user?.displayName || "vendedor"}`, user);
+            toast(`Venta ${sale.code} borrada`, "success");
+            const idx = sales.findIndex((x) => x.id === sale.id);
+            if (idx >= 0) sales[idx] = { ...sales[idx], status: "CANCELADA", cancelReason: "Borrada desde Editar venta" };
+            close();
+            render();
+          } catch (err) {
+            saving = false;
+            toast(err?.message || "No se pudo borrar la venta", "error", 8000);
+          }
+        });
+    });
     saveBtn()?.addEventListener("click", async () => {
       if (saving || !items.length || !hasChanges()) return;
       saving = true;

@@ -2519,6 +2519,32 @@ export async function editSale(saleId, patch, user = {}) {
 }
 
 /**
+ * v5.52.1: borra una venta mal hecha desde «Editar venta» (RPC void_sale).
+ * Queda CANCELADA (con rastro), devuelve el stock y deja de contar.
+ * Lo puede hacer también el vendedor con PIN (últimas 48 h).
+ * @param {string} saleId
+ * @param {string} [reason]
+ * @param {{id?:string, displayName?:string}} [user]
+ */
+export async function voidSale(saleId, reason = "", user = {}) {
+  const s = await sb();
+  if (!s) throw new Error("Sin conexión: conéctate para borrar la venta.");
+  const { error } = await s.client.rpc("void_sale", {
+    p_sale_id: saleId,
+    p_reason: reason || null,
+    p_user_id: nullIfNotUuid(user?.id),
+    p_user_name: user?.displayName || null,
+  });
+  if (error) {
+    if (error.code === "PGRST202") {
+      throw new Error("Falta ejecutar el SQL nuevo: abre supabase/instalar.sql en Supabase y ejecútalo completo.");
+    }
+    const m = /MANNOL_EDIT: (.*)/.exec(error.message || "");
+    throw new Error(m ? m[1] : (error.message || "No se pudo borrar la venta"));
+  }
+}
+
+/**
  * @param {string} saleId
  * @param {string} reason
  * @returns {Promise<void>}

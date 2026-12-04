@@ -3937,4 +3937,80 @@ grant execute on function public.edit_sale(text, jsonb, uuid, text) to anon, aut
 alter table public.rate_config alter column markup_eur set default 0;
 update public.rate_config set markup_eur = 0 where markup_eur is distinct from 0;
 
+-- ############################################################
+-- ## v5.52.1 · Borrar una venta mal hecha desde «Editar venta»
+-- ############################################################
+-- La venta NO se destruye: pasa a CANCELADA (queda el rastro para el admin),
+-- devuelve al stock lo que había descontado, quita su cobro por transferencia
+-- de la tarjeta y deja de contar en totales y comisiones. Mismo permiso que
+-- edit_sale: cuenta activa → cualquier venta; acceso por PIN → últimas 48 h.
+create or replace function public.void_sale(
+  p_sale_id   text,
+  p_reason    text default null,
+  p_user_id   uuid default null,
+  p_user_name text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_sale    public.sales%rowtype;
+  r         record;
+  v_code    text;
+  v_uuid_re constant text := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+begin
+  select * into v_sale from public.sales where id = p_sale_id for update;
+  if not found then
+    raise exception 'MANNOL_EDIT: Venta no encontrada';
+  end if;
+  if v_sale.status = 'CANCELADA' then
+    return jsonb_build_object('ok', true, 'already', true);
+  end if;
+
+  if auth.uid() is null then
+    if v_sale.created_at < now() - interval '48 hours' then
+      raise exception 'MANNOL_EDIT: Con el PIN solo se pueden borrar ventas de las últimas 48 horas. Pídelo al admin.';
+    end if;
+  elsif not public.is_active_user() then
+    raise exception 'MANNOL_EDIT: Sin permiso para borrar ventas';
+  end if;
+
+  v_code := coalesce(v_sale.code, v_sale.id);
+
+  if v_sale.status = 'COMPLETADA' and v_sale.warehouse_id is not null then
+    for r in
+      select coalesce(i->>'product_id', i->>'productId') as pid,
+             sum(coalesce(nullif(i->>'quantity','')::numeric, 0)) as q
+        from jsonb_array_elements(coalesce(v_sale.items, '[]'::jsonb)) i
+       group by 1
+    loop
+      continue when r.pid is null or r.pid !~ v_uuid_re or r.q = 0;
+      perform public.adjust_stock(v_sale.warehouse_id, r.pid::uuid, r.q,
+        'CANCELACION', 'Venta borrada ' || v_code, p_user_id, p_user_name);
+    end loop;
+  end if;
+
+  update public.sales
+     set status = 'CANCELADA',
+         cancelled_at = now(),
+         cancel_reason = coalesce(nullif(left(p_reason, 300), ''), 'Venta borrada por error'),
+         edited_at = now(),
+         edited_by = coalesce(nullif(p_user_name, ''), 'desconocido')
+   where id = p_sale_id;
+
+  begin
+    delete from public.card_movements where sale_id = p_sale_id and movement_type = 'SALE';
+  exception when others then
+    null;
+  end;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+revoke all on function public.void_sale(text, text, uuid, text) from public;
+grant execute on function public.void_sale(text, text, uuid, text) to anon, authenticated;
+
 notify pgrst, 'reload schema';

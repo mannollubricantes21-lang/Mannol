@@ -2,7 +2,8 @@
 // Domain constants — MANNOL POS (vanilla JS, no TS types)
 // =====================================================
 
-export const CURRENCIES = ["USD", "MN", "EUR", "TRANSFERENCIA"];
+// v5.52.1: el euro se quitó de la app (ya no se cobra ni se muestra en pantalla)
+export const CURRENCIES = ["USD", "MN", "TRANSFERENCIA"];
 export const CARD_BRANDS = ["BPA", "BANDEC", "BANMET"];
 export const CURRENCY_LABELS = {
   USD: "USD (Dólar)",

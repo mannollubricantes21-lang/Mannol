@@ -34,7 +34,7 @@ export function buildBackupSheets(d = {}) {
   const prodName = (id) => products.find((p) => p.id === id)?.name || "";
 
   const ventas = [["Código", "Fecha", "Almacén", "Vendedor", "Tipo", "Estado", "Gestor", "Pago", "Total USD",
-    "Pagado USD", "Pagado MN", "Pagado EUR", "Transferencia", "Vendedor gana USD", "Vendedor gana MN", "Gestor gana USD", "Gestor gana MN", "Pomos"]];
+    "Pagado USD", "Pagado MN", "Transferencia", "Vendedor gana USD", "Vendedor gana MN", "Gestor gana USD", "Gestor gana MN", "Pomos"]];
   const detalle = [["Código venta", "Fecha", "Almacén", "Producto", "Marca", "Cantidad", "Precio", "Subtotal", "Cajas", "Precio caja"]];
   for (const s of sales) {
     const items = Array.isArray(s.items) ? s.items : [];
@@ -43,7 +43,7 @@ export function buildBackupSheets(d = {}) {
       s.code || s.id, fecha(s.createdAt), s.warehouseName || whName(s.warehouseId), s.userName || "",
       s.saleType === "WHOLESALE" ? "Por caja" : "Normal", ESTADO[s.status] || s.status || "",
       s.managerName || "", s.isMultiCurrency ? "Mixto" : (s.currency || ""), r2(s.totalAmount ?? s.totalUSD),
-      r2(s.paidUSD), r2(s.paidMN), r2(s.paidEUR), r2(s.paidTransfer),
+      r2(s.paidUSD), r2(s.paidMN), r2(s.paidTransfer),
       r2(v.usd), r2(v.mn), r2(s.gestorCommissionUSD), r2(s.gestorCommissionMN),
       items.reduce((a, it) => a + (Number(it.quantity) || 0), 0),
     ]);
@@ -135,13 +135,13 @@ export function buildBackupSheets(d = {}) {
     tasas.push([r.currency || r.id || "", r2(r.rateUSD), r.source || "", r.updatedAt ? fecha(r.updatedAt) : ""]);
   }
 
-  const configTasas = [["Modo de margen", "Margen USD", "Margen EUR", "Tasa manual USD", "Tasa manual EUR",
-    "Última tasa USD", "Última tasa EUR", "Auto-sincronización", "Última sincronización"]];
+  const configTasas = [["Modo de margen", "Margen USD", "Tasa manual USD",
+    "Última tasa USD", "Auto-sincronización", "Última sincronización"]];
   if (rateCfg) {
     configTasas.push([
-      rateCfg.markupMode || "", rateCfg.markupUsd ?? "", rateCfg.markupEur ?? "",
-      rateCfg.manualUsdRate ?? "", rateCfg.manualEurRate ?? "",
-      rateCfg.lastUsdRate ?? "", rateCfg.lastEurRate ?? "",
+      rateCfg.markupMode || "", rateCfg.markupUsd ?? "",
+      rateCfg.manualUsdRate ?? "",
+      rateCfg.lastUsdRate ?? "",
       rateCfg.autoSync === false ? "No" : "Sí",
       rateCfg.lastSyncAt ? fecha(rateCfg.lastSyncAt) : "",
     ]);

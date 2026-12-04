@@ -481,6 +481,10 @@ async function runSync({ silent, manual, immediate }) {
       }
 
       _currentSaleId = sale.id;
+      // v5.52.2: se anota EN LA COLA que ya se intentó subir. Desde ahí no se
+      // puede «Deshacer» (ni desde otra pestaña): si la respuesta se pierde, la
+      // nube puede haberla guardado igual y deshacerla dejaría una venta «sola».
+      updateQueuedSale(sale.id, { _uploadStartedAt: Date.now() });
       notifySyncStatus();
       try {
         console.info(`[Sync] Subiendo ${sale.code} → almacén ${sale.warehouseCode || sale.warehouseId}`);
@@ -752,6 +756,9 @@ export function discardQueuedSale(id) {
   const sale = readQueue().find((s) => s.id === id);
   if (!sale) return false;
   if (sale.id === _currentSaleId) return false; // subiéndose ahora mismo
+  // v5.52.2: ya hubo un intento de subida (aunque fallara o sea otra pestaña):
+  // no se sabe si la nube la guardó → no se puede retirar, solo se reintenta
+  if (sale._uploadStartedAt) return false;
   removeFromQueue(id);
   notifySyncStatus();
   console.info(`[Sync] Venta ${sale.code} retirada de la cola (deshacer)`);

@@ -21,7 +21,7 @@ describe("copia de seguridad (v5.34)", () => {
     const ventas = sh.find((s) => s.name === "Ventas").rows;
     expect(ventas[1][0]).toBe("VIB-1");
     expect(ventas[1][2]).toBe("Víbora");
-    expect(ventas[1][13]).toBe(1); // vendedor gana USD
+    expect(ventas[1][12]).toBe(1); // vendedor gana USD (sin columna EUR desde v5.52.1)
     const prod = sh.find((s) => s.name === "Productos").rows[1];
     expect(prod.slice(9)).toEqual([12, 10, 200, 3]);
     expect(sh.find((s) => s.name === "Stock").rows[1]).toEqual(["Víbora", "Aceite", 30]);

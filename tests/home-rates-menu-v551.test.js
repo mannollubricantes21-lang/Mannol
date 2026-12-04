@@ -16,10 +16,10 @@ const homeSrc = readFileSync(resolve(ROOT, "js/views/home.js"), "utf8");
 const stylesSrc = readFileSync(resolve(ROOT, "css/styles.css"), "utf8");
 
 describe("v5.51.0: tarjeta «Tasas del día» restaurada en el inicio", () => {
-  it("el inicio vuelve a pintar las tarjetas USD/EUR con su cálculo compartido", () => {
+  it("el inicio pinta la tarjeta USD (sin euro desde v5.52.1) con su cálculo compartido", () => {
     expect(homeSrc).toContain("Tasas del día");
     expect(homeSrc).toContain("rate-card-usd");
-    expect(homeSrc).toContain("rate-card-eur");
+    expect(homeSrc).not.toContain("rate-card-eur"); // el euro se quitó de la app
     // mismo cálculo que la cabecera del almacén (dashboard.js usa getHomeRates)
     expect(homeSrc).toContain("const rates = getHomeRates(state);");
     // fuente visible en cada tarjeta: real (elToque/api) o manual

@@ -50,7 +50,6 @@ export function renderHomeView(navigate) {
   const rates = getHomeRates(state);
   const rateSrcReal = (r) => r?.source === "api" || r?.source === "eltoque";
   const usdReal = rateSrcReal(state.rates?.["MN"]);
-  const eurReal = rateSrcReal(state.rates?.["EUR"]);
   // v5.4.0: banner de configuración descartable (persistido por dispositivo)
   const setupBannerDismissed = (() => {
     try { return localStorage.getItem("mannol_setup_banner_dismissed") === "1"; } catch { return false; }
@@ -138,11 +137,6 @@ export function renderHomeView(navigate) {
               <div class="rate-card-top"><span class="rate-card-cur">USD</span><i class="whh-rate-src ${usdReal ? "is-real" : "is-manual"}">${usdReal ? "real" : "manual"}</i></div>
               <div class="rate-value">${rates.usdInMN ? rates.usdInMN.toFixed(2) : "—"}</div>
               <div class="rate-sub">MN por dólar</div>
-            </div>
-            <div class="rate-card rate-card-eur">
-              <div class="rate-card-top"><span class="rate-card-cur">EUR</span><i class="whh-rate-src ${eurReal ? "is-real" : "is-manual"}">${eurReal ? "real" : "manual"}</i></div>
-              <div class="rate-value">${rates.eurInMN ? rates.eurInMN.toFixed(2) : "—"}</div>
-              <div class="rate-sub">MN por euro</div>
             </div>
           </div>
         </section>
@@ -505,7 +499,6 @@ export function mountHomeView(container, navigate) {
           <span style="font-weight:700">Tasa publicada</span> ${chip(edad)}
         </div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>USD → MN</span><strong>${esc(String(t.usd))} MN</strong></div>
-        <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>EUR → MN</span><strong>${t.eur > 0 ? `${esc(String(t.eur))} MN` : "—"}</strong></div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Publicada</span><span>${hace(edad)} atrás (${esc(new Date(t.updatedAt).toLocaleDateString("es"))})</span></div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Ciclo automático (15 min)</span>${chipFrescura}</div>
         <div style="display:flex;justify-content:space-between;gap:0.5rem"><span>Fuente</span><span>${esc(t.source || "elToque")} · tasa.json</span></div>

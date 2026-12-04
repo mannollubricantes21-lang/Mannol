@@ -748,7 +748,6 @@ export function mountAdminView(container, navigateOrUser) {
                   modo_pago: s.paymentMode,
                   paid_usd: s.paidUSD,
                   paid_mn: s.paidMN,
-                  paid_eur: s.paidEUR,
                   paid_transfer: s.paidTransfer,
                   metodo_pago: s.paymentMethod,
                   tarjeta_id: s.cardId,
@@ -3860,7 +3859,6 @@ export function mountAdminView(container, navigateOrUser) {
             total_usd: c.totalUSD,
             usd: c.byCurrency?.USD?.amount || 0,
             mn: c.byCurrency?.MN?.amount || 0,
-            eur: c.byCurrency?.EUR?.amount || 0,
             transferencia: c.byCurrency?.TRANSFERENCIA?.amount || 0,
             fondo_usd: c.openingFloat?.USD || 0,
             fondo_mn: c.openingFloat?.MN || 0,
@@ -5521,7 +5519,6 @@ export function mountAdminView(container, navigateOrUser) {
               <select class="select" id="c-balanceCurrency">
                 <option value="USD" ${(c.balanceCurrency || 'USD') === 'USD' ? 'selected' : ''}>USD ($)</option>
                 <option value="MN" ${c.balanceCurrency === 'MN' ? 'selected' : ''}>MN (₱)</option>
-                <option value="EUR" ${c.balanceCurrency === 'EUR' ? 'selected' : ''}>EUR (€)</option>
               </select>
             </div>
           </div>
@@ -5844,18 +5841,16 @@ export function mountAdminView(container, navigateOrUser) {
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div><label class="label label-xs" id="r-lblUsd">${config.markupMode === "PERCENT" ? "% sobre USD" : "MN extra por USD"}</label><input class="input" type="number" step="0.1" id="r-markupUsd" value="${config.markupUsd}" /></div>
-                <div><label class="label label-xs">EUR</label><div class="text-xs text-muted" style="padding:0.6rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius)">Valor oficial de elTOQUE, sin margen</div></div>
               </div>
             </div>
           </div>
 
           <div class="card">
-            <div class="card-header"><h3 class="card-title">Tasas manuales (USD y EUR)</h3></div>
+            <div class="card-header"><h3 class="card-title">Tasa manual (USD)</h3></div>
             <div class="card-content" style="display:flex;flex-direction:column;gap:0.75rem">
-              <p class="text-xs text-muted" style="margin:0">Escribe aquí la tasa REAL del día (MN por USD y por EUR) cuando elToque no responde o quieres fijarla tú. Los valores de fábrica (320 / 345) no cuentan como tasa.</p>
+              <p class="text-xs text-muted" style="margin:0">Escribe aquí la tasa REAL del día (MN por USD) cuando elToque no responde o quieres fijarla tú. El valor de fábrica (320) no cuenta como tasa.</p>
               <div class="grid grid-cols-2 gap-2">
                 <div><label class="label label-xs">USD manual (MN por USD)</label><input class="input" type="number" id="r-manualUsd" value="${config.manualUsdRate ?? ""}" step="0.01" min="100" /></div>
-                <div><label class="label label-xs">EUR manual (MN por EUR)</label><input class="input" type="number" id="r-manualEur" value="${config.manualEurRate ?? ""}" step="0.01" min="100" /></div>
               </div>
               <p class="text-xs text-muted" style="margin:0" id="r-manualPreview" aria-live="polite"></p>
               <label class="flex items-center gap-2" style="cursor:pointer">
@@ -5878,7 +5873,6 @@ export function mountAdminView(container, navigateOrUser) {
                   </label>
                 </div>
                 <div><label class="label label-xs">Última tasa USD</label><div class="text-sm">${config.lastUsdRate || '—'} MN</div></div>
-                <div><label class="label label-xs">Última tasa EUR</label><div class="text-sm">${config.lastEurRate || '—'} MN</div></div>
               </div>
             </div>
           </div>
@@ -5905,9 +5899,9 @@ export function mountAdminView(container, navigateOrUser) {
           if (!Number.isFinite(v) || v <= 0) return "—";
           return (mode === "PERCENT" ? v * (1 + mk(mkId) / 100) : v + mk(mkId)).toFixed(2);
         };
-        el.innerHTML = `Con el margen actual: <strong>1 USD = ${fmt("r-manualUsd", "r-markupUsd")} MN</strong> · <strong>1 EUR = ${(parseFloat(content.querySelector("#r-manualEur").value) > 0 ? parseFloat(content.querySelector("#r-manualEur").value).toFixed(2) : "—")} MN</strong> (oficial, sin margen)`;
+        el.innerHTML = `Con el margen actual: <strong>1 USD = ${fmt("r-manualUsd", "r-markupUsd")} MN</strong>`;
       };
-      ["r-manualUsd", "r-manualEur", "r-markupUsd"].forEach((id) =>
+      ["r-manualUsd", "r-markupUsd"].forEach((id) =>
         content.querySelector(`#${id}`).addEventListener("input", updateManualPreview));
       content.querySelector("#r-markupMode").addEventListener("change", updateManualPreview);
       updateManualPreview();
@@ -5945,7 +5939,7 @@ export function mountAdminView(container, navigateOrUser) {
           markupUsd: parseFloat(content.querySelector("#r-markupUsd").value) || 0,
           markupEur: 0, // el EUR va a su valor oficial, sin margen
           manualUsdRate: sanitizeManual(content.querySelector("#r-manualUsd").value),
-          manualEurRate: sanitizeManual(content.querySelector("#r-manualEur").value),
+          manualEurRate: null, // el euro ya no se usa (la base guarda su valor de fábrica)
           forceManual: content.querySelector("#r-forceManual").checked,
           cacheTtlMinutes: parseInt(content.querySelector("#r-cacheTtl").value) || 60,
           autoSync: content.querySelector("#r-autoSync").checked,

@@ -284,12 +284,12 @@ export function mountWarehouseInterior(container, navigate) {
 
     // v5.4.0 → v5.7.0: monedas con movimiento como chips de color
     const CURR_COLOR = {
-      USD: "var(--accent-usd)", MN: "var(--accent-mn)", EUR: "var(--accent-eur)", TRANSFERENCIA: "var(--accent-transfer)",
+      USD: "var(--accent-usd)", MN: "var(--accent-mn)", TRANSFERENCIA: "var(--accent-transfer)",
     };
-    const CURR_FMT = { USD: "USD", MN: "MN", EUR: "EUR", TRANSFERENCIA: "USD" };
-    const CURR_LABEL = { USD: "USD", MN: "MN", EUR: "EUR", TRANSFERENCIA: "Transf." };
-    const activeCurrs = ["USD", "MN", "EUR", "TRANSFERENCIA"].filter((c) => stats.byCurrency[c].count > 0 || stats.byCurrency[c].amount > 0);
-    const zeroCurrs = ["USD", "MN", "EUR", "TRANSFERENCIA"].filter((c) => !(stats.byCurrency[c].count > 0 || stats.byCurrency[c].amount > 0));
+    const CURR_FMT = { USD: "USD", MN: "MN", TRANSFERENCIA: "USD" };
+    const CURR_LABEL = { USD: "USD", MN: "MN", TRANSFERENCIA: "Transf." };
+    const activeCurrs = ["USD", "MN", "TRANSFERENCIA"].filter((c) => stats.byCurrency[c].count > 0 || stats.byCurrency[c].amount > 0);
+    const zeroCurrs = ["USD", "MN", "TRANSFERENCIA"].filter((c) => !(stats.byCurrency[c].count > 0 || stats.byCurrency[c].amount > 0));
 
     // v5.5.0: cierre de caja — siempre del DÍA, independiente del período elegido
     // v5.51.28: «todayKey» es el día de la caja que se está viendo: hoy, o el día
@@ -313,7 +313,7 @@ export function mountWarehouseInterior(container, navigate) {
       if (todayRow.cashNote) cashNote = todayRow.cashNote;
     }
     const cash = computeCashCount({ stats: todayStats, opening: openingFloat || {}, counted: cashCount });
-    const cashRows = ["USD", "MN", ...CASH_CURRENCIES.filter((c) => c === "EUR" && cash.rows.some((r) => r.currency === "EUR"))]
+    const cashRows = ["USD", "MN"]
       .map((c) => cash.rows.find((r) => r.currency === c) || { currency: c, opening: 0, sales: 0, expected: 0, counted: null, diff: null, hasCount: false });
     const pendingHere = (() => { try { return getPendingCount(warehouse.id); } catch { return 0; } })();
     const floatText = openingFloat

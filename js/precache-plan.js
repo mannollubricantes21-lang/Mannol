@@ -46,6 +46,7 @@ export const CORE_ASSETS = [
   "js/pwa-install.js",
   "js/rate-age.js",
   "js/rate-mode.js",
+  "js/register-guard.js", // v5.52.2: guarda contra doble registro de una venta
   "js/sale-edit.js", // v5.52.0: editar venta (lo usa el Historial)
   "js/sales-stats.js",
   "js/seller-earnings.js",

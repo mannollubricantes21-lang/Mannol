@@ -20,3 +20,14 @@ describe("EUR oficial", () => {
     expect(appliedEur).toBe(520);
   });
 });
+
+describe("v5.52.1: sin euro en la app", () => {
+  it("no se puede cobrar en euros ni elegirlo en tarjetas", async () => {
+    const { CURRENCIES } = await import("../js/types.js");
+    expect(CURRENCIES).toEqual(["USD", "MN", "TRANSFERENCIA"]);
+  });
+  it("el arqueo de caja solo cuenta USD y MN", async () => {
+    const { CASH_CURRENCIES } = await import("../js/sales-stats.js");
+    expect(CASH_CURRENCIES).toEqual(["USD", "MN"]);
+  });
+});

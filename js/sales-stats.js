@@ -96,7 +96,7 @@ export function computeClosureStats(sales, { fromMs, toMs }) {
 // =====================================================
 // v5.24.0 — Arqueo de caja: fondo inicial + efectivo contado
 // =====================================================
-export const CASH_CURRENCIES = ["USD", "MN", "EUR"];
+export const CASH_CURRENCIES = ["USD", "MN"];
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 /**
@@ -317,7 +317,7 @@ export function buildClosureShareText({ warehouseName, warehouseCode, dateMs, st
   lines.push("");
   lines.push(`Ventas: *${st.salesCount}* · Unidades: *${st.unitsSold}*`);
   lines.push(`Total: *${money(st.totalUSD, "USD")}*`);
-  const currs = ["USD", "MN", "EUR", "TRANSFERENCIA"].filter((c) => (st.byCurrency?.[c]?.count || 0) > 0);
+  const currs = ["USD", "MN", "TRANSFERENCIA"].filter((c) => (st.byCurrency?.[c]?.count || 0) > 0);
   if (currs.length) {
     lines.push("");
     lines.push("*Por moneda*");

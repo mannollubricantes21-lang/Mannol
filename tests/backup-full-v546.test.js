@@ -87,7 +87,7 @@ describe("copia de seguridad con esquema completo (v5.46)", () => {
     const cfg = sheet(sh, "Config tasas").rows[1];
     expect(cfg[0]).toBe("FIXED");
     expect(cfg[1]).toBe(10);
-    expect(cfg[7]).toBe("Sí");
+    expect(cfg[4]).toBe("Sí"); // sin columnas de EUR desde v5.52.1
     const flat = sheet(sh, "Config tasas").rows.flat().join(" | ");
     expect(flat.toLowerCase()).not.toContain("token");
   });

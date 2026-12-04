@@ -1,6 +1,6 @@
 {
   "name": "mannol-pos",
-  "version": "5.52.2",
+  "version": "5.52.3",
   "description": "MANNOL POS — Sistema de control de ventas y stock multi-almacén con Supabase",
   "type": "module",
   "scripts": {
