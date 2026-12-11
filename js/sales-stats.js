@@ -569,9 +569,11 @@ export function buildStockShareText({ warehouseName, warehouseCode, dateMs, item
  * vendedor toca «Cambiar» y vuelve al carrito. Devuelve { lines, units, total }:
  *  - por unidad: una línea por producto (cantidad × precio unitario).
  *  - mayorista: una sola línea (cajas × pomos por caja, precio por caja).
- * @param {object} o  { saleType, cart, wholesale: { name, boxes, unitsPerBox, pricePerBox } }
- * Cada línea: { name, qty, unitPrice, amount, note } — note solo en
+ * @param {object} o  { saleType, cart, wholesale: { name, brand, boxes, unitsPerBox, pricePerBox } }
+ * Cada línea: { name, brand, qty, unitPrice, amount, note } — note solo en
  * mayorista ("N cajas × M pomos"); la vista pone el formato de moneda.
+ * La marca va en la línea porque hay productos con la misma numeración
+ * (p. ej. dos 5W-30) que solo se distinguen por la marca.
  */
 export function chargeReviewLines({ saleType = "RETAIL", cart = [], wholesale = null } = {}) {
   if (saleType === "WHOLESALE") {
@@ -583,6 +585,7 @@ export function chargeReviewLines({ saleType = "RETAIL", cart = [], wholesale = 
     return {
       lines: [{
         name: String(wholesale.name),
+        brand: String(wholesale.brand || ""),
         qty: boxes,
         unitPrice: pricePerBox,
         amount: total,
@@ -597,6 +600,7 @@ export function chargeReviewLines({ saleType = "RETAIL", cart = [], wholesale = 
     const unitPrice = Math.max(0, Number(i?.unitPrice) || 0);
     return {
       name: String(i?.name || "Producto"),
+      brand: String(i?.brand || ""),
       qty,
       unitPrice,
       amount: r2(Number(i?.subtotal) || qty * unitPrice),

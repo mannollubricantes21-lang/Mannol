@@ -1,5 +1,17 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.53.4 — «Productos a cobrar» ahora dice la marca
+
+- Cada línea del apartado dice la marca delante de la cantidad
+  («MANNOL · 2 × $12.00», «FANFARO · 1 × $9.00»): hay productos con la
+  misma numeración (dos 5W-30, por ejemplo) que solo se distinguen por la
+  marca, y antes dos líneas iguales se veían idénticas. En mayorista
+  también sale la marca.
+- La marca ya viajaba en el carrito (al añadir el producto se guarda su
+  marca), así que no hubo que tocar cómo se arma la venta.
+- **Tests:** uno nuevo con dos 5W-30 de distinta marca, que quedan como
+  líneas distintas. Suite completa en verde.
+
 ## v5.53.3 — En el cobro se ve todo lo que se va a cobrar antes de pagar
 
 - **Antes:** al tocar «Cobrar» solo salían la cantidad de productos y el

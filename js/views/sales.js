@@ -445,7 +445,7 @@ export function mountSalesView(container, navigate) {
             saleType,
             cart,
             wholesale: saleType === "WHOLESALE" && wholesaleProduct
-              ? { name: wholesaleProduct.name, boxes: wholesaleBoxes, unitsPerBox: wholesaleProduct.unitsPerBox, pricePerBox: wholesalePricePerBox }
+              ? { name: wholesaleProduct.name, brand: wholesaleProduct.brand, boxes: wholesaleBoxes, unitsPerBox: wholesaleProduct.unitsPerBox, pricePerBox: wholesalePricePerBox }
               : null,
           });
           return `
@@ -459,7 +459,7 @@ export function mountSalesView(container, navigate) {
                 <div class="sale-review-row">
                   <div style="flex:1 1 auto;min-width:0">
                     <div class="text-sm font-medium truncate">${esc(l.name)}</div>
-                    <div class="text-xs text-muted">${l.note ? `${esc(l.note)} · ${formatMoney(l.unitPrice, "USD")} por caja` : `${l.qty} × ${formatMoney(l.unitPrice, "USD")}`}</div>
+                    <div class="text-xs text-muted">${l.brand ? `${esc(l.brand)} · ` : ""}${l.note ? `${esc(l.note)} · ${formatMoney(l.unitPrice, "USD")} por caja` : `${l.qty} × ${formatMoney(l.unitPrice, "USD")}`}</div>
                   </div>
                   <div class="text-sm font-bold" style="white-space:nowrap">${formatMoney(l.amount, "USD")}</div>
                 </div>
