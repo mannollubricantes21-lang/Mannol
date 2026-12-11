@@ -2517,6 +2517,16 @@ html[data-font-scale] body { font-size: 1rem; }
 .sale-pay-summary span:first-child { flex: 1; color: var(--text-soft); font-size: 0.9375rem; }
 .sale-pay-summary strong { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 800; font-size: 1.75rem; }
 .sale-pay-change { color: color-mix(in oklab, var(--primary) 45%, var(--text)); font-weight: 700; font-size: 0.875rem; } /* v5.39.4: tinta en vez de primary puro (1.4.3) */
+/* v5.53.3: «Productos a cobrar» — solo en el paso de cobro del teléfono.
+   En computadora no hace falta: la lista «En la venta» ya está a la vista
+   junto al cobro. En el paso del carrito tampoco se muestra. */
+.sale-review { display: none; }
+.sale-review-list { padding: 0 0.75rem; }
+.sale-review-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 0; }
+.sale-review-list > .sale-review-row + .sale-review-row { border-top: 1px solid var(--border); }
+@media (max-width: 1023.98px) {
+  .sale-form-panel[data-step="pay"] .sale-review { display: block; }
+}
 @media (max-width: 1023.98px) {
   .sale-form-panel[data-step="cart"] .sale-pay-part { display: none !important; }
   .sale-form-panel[data-step="pay"] .sale-cart-part { display: none !important; }

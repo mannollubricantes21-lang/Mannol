@@ -12,7 +12,7 @@ import { formatMoney, generateSaleId, generateSaleCode, CURRENCIES, CURRENCY_LAB
 import { enqueueSale, generateClientRef, requestSync, getPendingCount, getPendingSales, discardQueuedSale } from "../offline-sync.js";
 import { isSupabaseConfiguredAsync } from "../supabase.js";
 import { toast, actionToast, icon, showModal, closeModal, esc, confirmDialog } from "../ui.js";
-import { computeTopSellers, findProductByCode, clampSaleQty, saleQtyChips } from "../sales-stats.js";
+import { computeTopSellers, findProductByCode, clampSaleQty, saleQtyChips, chargeReviewLines } from "../sales-stats.js";
 import { openScanner, canUseCamera } from "../barcode-scanner.js";
 import { buildCatalogFacets, filterCatalog, NO_CATEGORY, sortOutOfStockLast } from "../catalog-facets.js";
 import { roundCents, rateUSD, usdToNative, summarizeMultiPayment, billPresetsFor, normalizePaymentPreference, applyMnSurcharge, mixRestInMN } from "../payment-utils.js";
@@ -437,6 +437,37 @@ export function mountSalesView(container, navigate) {
           <strong>${formatMoney(cartTotal(), "USD")}</strong>
           <span class="sale-pay-change">Cambiar</span>
         </button>
+
+        ${hasCheckoutItems() ? (() => {
+          // v5.53.3: en el paso de cobro se ve TODO lo que se va a cobrar, antes
+          // de completar el pago. Solo lectura: para cambiar algo, «Cambiar».
+          const review = chargeReviewLines({
+            saleType,
+            cart,
+            wholesale: saleType === "WHOLESALE" && wholesaleProduct
+              ? { name: wholesaleProduct.name, boxes: wholesaleBoxes, unitsPerBox: wholesaleProduct.unitsPerBox, pricePerBox: wholesalePricePerBox }
+              : null,
+          });
+          return `
+          <section class="card sale-review" aria-label="Productos a cobrar">
+            <div class="card-header sp-head">
+              <h3 class="card-title">Productos a cobrar</h3>
+              <span class="sp-head-meta">${review.units} u · <strong>${formatMoney(review.total, "USD")}</strong></span>
+            </div>
+            <div class="sale-review-list">
+              ${review.lines.map((l) => `
+                <div class="sale-review-row">
+                  <div style="flex:1 1 auto;min-width:0">
+                    <div class="text-sm font-medium truncate">${esc(l.name)}</div>
+                    <div class="text-xs text-muted">${l.note ? `${esc(l.note)} · ${formatMoney(l.unitPrice, "USD")} por caja` : `${l.qty} × ${formatMoney(l.unitPrice, "USD")}`}</div>
+                  </div>
+                  <div class="text-sm font-bold" style="white-space:nowrap">${formatMoney(l.amount, "USD")}</div>
+                </div>
+              `).join("")}
+            </div>
+            <p class="text-xs text-muted" style="padding:0.625rem 0.75rem 0.75rem">Revisa antes de cobrar. Si algo está mal, toca «Cambiar» arriba para volver a los productos.</p>
+          </section>`;
+        })() : ""}
 
         <!-- Toggle Retail / Mayorista -->
         <div class="tabs-list sale-cart-part" style="grid-template-columns: 1fr 1fr;margin-bottom:0">

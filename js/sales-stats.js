@@ -563,6 +563,53 @@ export function buildStockShareText({ warehouseName, warehouseCode, dateMs, item
  *   name/qty: primer producto; more: cuántos productos distintos hay además del primero;
  *   brands: marcas distintas de TODA la venta (sin vacías, orden de aparición).
  */
+/**
+ * v5.53.3: líneas del apartado «Productos a cobrar» del paso de cobro.
+ * Pura: la vista la pinta tal cual, sin editar nada — si algo está mal, el
+ * vendedor toca «Cambiar» y vuelve al carrito. Devuelve { lines, units, total }:
+ *  - por unidad: una línea por producto (cantidad × precio unitario).
+ *  - mayorista: una sola línea (cajas × pomos por caja, precio por caja).
+ * @param {object} o  { saleType, cart, wholesale: { name, boxes, unitsPerBox, pricePerBox } }
+ * Cada línea: { name, qty, unitPrice, amount, note } — note solo en
+ * mayorista ("N cajas × M pomos"); la vista pone el formato de moneda.
+ */
+export function chargeReviewLines({ saleType = "RETAIL", cart = [], wholesale = null } = {}) {
+  if (saleType === "WHOLESALE") {
+    if (!wholesale?.name) return { lines: [], units: 0, total: 0 };
+    const boxes = Math.max(0, Math.trunc(Number(wholesale.boxes)) || 0);
+    const unitsPerBox = Math.max(0, Number(wholesale.unitsPerBox) || 0);
+    const pricePerBox = Math.max(0, Number(wholesale.pricePerBox) || 0);
+    const total = r2(boxes * pricePerBox);
+    return {
+      lines: [{
+        name: String(wholesale.name),
+        qty: boxes,
+        unitPrice: pricePerBox,
+        amount: total,
+        note: `${boxes} caja${boxes === 1 ? "" : "s"} × ${unitsPerBox} pomos`,
+      }],
+      units: boxes * unitsPerBox,
+      total,
+    };
+  }
+  const lines = (Array.isArray(cart) ? cart : []).map((i) => {
+    const qty = Math.max(0, Number(i?.quantity) || 0);
+    const unitPrice = Math.max(0, Number(i?.unitPrice) || 0);
+    return {
+      name: String(i?.name || "Producto"),
+      qty,
+      unitPrice,
+      amount: r2(Number(i?.subtotal) || qty * unitPrice),
+      note: "",
+    };
+  });
+  return {
+    lines,
+    units: lines.reduce((s, l) => s + l.qty, 0),
+    total: r2(lines.reduce((s, l) => s + l.amount, 0)),
+  };
+}
+
 export function summarizeSaleItems(items) {
   const list = Array.isArray(items) ? items : [];
   const first = list[0];

@@ -1,5 +1,21 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.53.3 — En el cobro se ve todo lo que se va a cobrar antes de pagar
+
+- **Antes:** al tocar «Cobrar» solo salían la cantidad de productos y el
+  total; la lista de productos quedaba en el paso anterior y no se veía
+  qué se estaba cobrando.
+- **Ahora:** en el paso de cobro, entre el resumen y el modo de pago, sale
+  el apartado «Productos a cobrar» con cada producto, su cantidad × precio
+  y su subtotal, más el total de unidades y el total a cobrar. Por
+  mayorista sale una sola línea: cajas × pomos y precio por caja.
+- **Solo lectura:** el apartado no edita nada — si algo está mal, se toca
+  «Cambiar» y se vuelve a los productos. En computadora no sale, porque
+  ahí la lista «En la venta» ya está a la vista junto al cobro.
+- **Tests:** `tests/charge-review-v553.test.js` (6 tests: líneas por unidad
+  y mayorista, totales, carrito vacío, y que el CSS solo lo muestra en el
+  paso de cobro del teléfono). Suite completa en verde.
+
 ## v5.53.2 — Los 3 tests del respaldo ya pasan: las horas del Excel son de La Habana, no del equipo
 
 - **Causa:** `fecha()` en `js/backup.js` usaba la hora local del equipo
