@@ -18,6 +18,32 @@ export function closureDateKey(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+// =====================================================
+// v5.53.0 — Cierre de caja por RANGO de fechas (de ___ a ___)
+// =====================================================
+export const MAX_CLOSURE_RANGE_DAYS = 31;
+
+/** Días YYYY-MM-DD entre `fromKey` y `toKey`, ambos incluidos. [] si es inválido. */
+export function rangeDayKeys(fromKey, toKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fromKey || "")) || !/^\d{4}-\d{2}-\d{2}$/.test(String(toKey || ""))) return [];
+  const [fy, fm, fd] = String(fromKey).split("-").map(Number);
+  const [ty, tm, td] = String(toKey).split("-").map(Number);
+  const from = new Date(fy, fm - 1, fd);
+  const to = new Date(ty, tm - 1, td);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) return [];
+  const days = Math.round((to - from) / 86400000) + 1;
+  if (days > MAX_CLOSURE_RANGE_DAYS) return [];
+  const out = [];
+  for (let i = 0; i < days; i++) out.push(closureDateKey(from.getTime() + i * 86400000));
+  return out;
+}
+
+/** «del 01/12/2026 al 07/12/2026» para cabeceras y confirmaciones. */
+export function closureRangeLabel(fromKey, toKey) {
+  const fmt = (k) => { const [y, m, d] = String(k).split("-"); return `${d}/${m}/${y}`; };
+  return `del ${fmt(fromKey)} al ${fmt(toKey)}`;
+}
+
 /**
  * Calcula el resumen de cierre a partir de las ventas COMPLETADA del período.
  * Misma semántica que el "Resumen" del interior (efectivo por moneda + mixto).
@@ -302,7 +328,7 @@ const CLOSURE_CURR_LABEL = { USD: "USD", MN: "MN", EUR: "EUR", TRANSFERENCIA: "T
  * @param {string|null} [p.closedBy] - quién cerró la caja (null = aún no se cerró)
  * @param {(amount: number, currency: string) => string} [p.fmt] - formateador de dinero
  */
-export function buildClosureShareText({ warehouseName, warehouseCode, dateMs, stats, closedBy = null, fmt, cash = null, note = "" }) {
+export function buildClosureShareText({ warehouseName, warehouseCode, dateMs, stats, closedBy = null, fmt, cash = null, note = "", rangeLabel = "" }) {
   const money = fmt || ((n, c) => `${(Number(n) || 0).toFixed(2)} ${c}`);
   const st = stats || { salesCount: 0, unitsSold: 0, totalUSD: 0, byCurrency: {}, topProducts: [] };
   let date = "";
@@ -313,7 +339,8 @@ export function buildClosureShareText({ warehouseName, warehouseCode, dateMs, st
   }
   const lines = [];
   lines.push("*MANNOL · Cierre de caja*");
-  lines.push(`${warehouseName || "Almacén"}${warehouseCode ? ` (${warehouseCode})` : ""} · ${date}`);
+  // v5.53.0: en un cierre por rango la cabecera dice el período, no un día.
+  lines.push(`${warehouseName || "Almacén"}${warehouseCode ? ` (${warehouseCode})` : ""} · ${rangeLabel || date}`);
   lines.push("");
   lines.push(`Ventas: *${st.salesCount}* · Unidades: *${st.unitsSold}*`);
   lines.push(`Total: *${money(st.totalUSD, "USD")}*`);
@@ -352,7 +379,7 @@ export function buildClosureShareText({ warehouseName, warehouseCode, dateMs, st
     st.topProducts.slice(0, 3).forEach((p, i) => lines.push(`${i + 1}. ${p.name} — ${p.qty} u`));
   }
   lines.push("");
-  lines.push(closedBy ? `Caja cerrada por ${closedBy}` : (st.salesCount > 0 ? "Caja pendiente de cerrar" : "Sin ventas hoy"));
+  lines.push(closedBy ? `Caja cerrada por ${closedBy}` : (st.salesCount > 0 ? "Caja pendiente de cerrar" : (rangeLabel ? "Sin ventas en el período" : "Sin ventas hoy")));
   return lines.join("\n");
 }
 

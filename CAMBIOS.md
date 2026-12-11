@@ -1,5 +1,76 @@
 # 📦 MANNOL POS — Actualizaciones aplicadas
 
+## v5.53.2 — Los 3 tests del respaldo ya pasan: las horas del Excel son de La Habana, no del equipo
+
+- **Causa:** `fecha()` en `js/backup.js` usaba la hora local del equipo
+  (`getHours()`/`getDate()`): la misma venta salía con horas distintas
+  según la zona horaria del teléfono o la computadora que exportara la
+  copia. Los tests esperaban 12:00 UTC y solo pasaban en UTC — en esta VM
+  (UTC-4) daban 08:00, y en un teléfono en La Habana darían 07:00.
+- **Arreglo:** la fecha del Excel ahora es siempre hora de La Habana
+  (`Intl.DateTimeFormat` con `timeZone: "America/Havana"`, medianoche
+  00:00, no 24:00). No se puso UTC: eso habría movido todas las horas del
+  Excel 5 horas respecto a lo que Yan ve hoy en su teléfono. En su teléfono
+  no cambia nada — La Habana ya era su hora local — pero la copia ya no
+  depende del equipo que la exporte, y los tests pasan en cualquier zona.
+- **Tests:** las 3 expectativas de `tests/backup-full-v546.test.js` ahora
+  son horas de La Habana (12:00 UTC → 07:00, 08:00 UTC → 03:00,
+  15:00 UTC → 10:00) y hay un test nuevo que fija la medianoche (05:00 UTC
+  = 00:00 en La Habana). Suite completa en verde.
+
+## v5.53.1 — El lector de respaldo (ZXing) ya funciona sin conexión desde la primera vez
+
+- **Problema:** `js/zxing.min.js` no estaba en el precache de instalación: el
+  service worker solo lo guardaba al primer uso del escáner. Un teléfono sin
+  conexión, con el lector nativo roto y sin haber escaneado nunca, se quedaba
+  sin ningún lector — justo el caso del teléfono que dejó de leer los QR.
+- **Arreglo:** `js/zxing.min.js` ahora va en `CORE_ASSETS`
+  (`js/precache-plan.js`): se guarda al instalar el service worker, para
+  todos los roles (el escáner lo usan vendedores, gestores, almacén y admin),
+  sin repetirlo en cada lista por rol. La instalación pesa ~336 KB más, que
+  es lo que pesa el archivo. El mensaje de error ya no dice que «la primera
+  vez» necesite conexión, porque con el precache eso ya no es así.
+- **Lo que NO se tocó:** el EUR en efectivo. Confirmado por el negocio
+  (2026-12-11): el euro se quitó a propósito, por eso el arqueo solo lleva
+  USD y MN. Las ventas en EUR se siguen registrando en el cierre, pero no
+  hay conteo de efectivo en EUR ni debe haberlo.
+- **Tests:** nuevos en `tests/scanner-offline-v553.test.js` (ZXing en core,
+  sin duplicados, el SW lo instala, el escáner carga ese mismo archivo).
+
+## v5.53.0 — El escáner vuelve a leer en el teléfono que dejó de hacerlo + cierre de caja de fecha a fecha
+
+- **Escáner de QR (teléfono que escaneaba bien y dejó de leer):** el lector
+  nativo del teléfono (BarcodeDetector) era la única opción mientras existiera:
+  si en ese teléfono deja de devolver códigos (sin `qr_code` entre sus
+  formatos, ML Kit roto o Chrome actualizado), la cámara se quedaba abierta
+  sin leer nada y el respaldo ZXing nunca se intentaba — en el otro teléfono
+  el nativo sí funciona, por eso ahí seguía leyendo. Arreglo en
+  `js/barcode-scanner.js`:
+  - Si el nativo no trae `qr_code`, se salta directo a ZXing (los códigos de
+    los productos son QR).
+  - Si el nativo no lee nada en 4 segundos, cambia SOLO al respaldo ZXing.
+  - Botón «Otro lector» en el escáner para cambiar de motor a mano, sin
+    cerrar la cámara. El estado ya dice qué lector está activo
+    («lector nativo» / «lector zxing»).
+  - Cámara de vuelta a 720p (`ideal`, lo que funcionaba antes de la v5.50.0):
+    a 1080p el enfoque es peor en el teléfono flojo y ZXing va más lento.
+  - El reintento con imagen invertida de ZXing solo cada 3 fotogramas (antes
+    en todos: el doble de trabajo por fotograma en el teléfono lento).
+  - Si el teléfono que falla sigue sin leer con ninguno de los dos lectores,
+    el problema ya no es la app: permiso de cámara revocado, lente sucia o
+    cámara del teléfono — probarlo con «Escribir código» lo confirma.
+- **Cierre de caja de fecha a fecha:** en Caja, junto a «Un día», ahora hay
+  «Varios días» con Desde y Hasta (máximo 31 días, hasta hoy; al tocarlo
+  arranca en los últimos 7 días). Muestra las ventas de todo el período, el
+  fondo es el del primer día y el conteo, el del último. Al cerrar se guarda
+  UN cierre por día (la tabla es diaria: así cada día queda en «Últimos
+  cierres» y en el historial, sin cambiar la base de datos) y el texto para
+  WhatsApp dice el período («del 01/12/2026 al 07/12/2026»). La insignia
+  avisa si solo una parte de los días está cerrada («Cerrada 3/7 días»).
+- **Tests:** nuevos en `tests/closure-range-v553.test.js` (días del rango,
+  suma por período, texto de WhatsApp) y `tests/scanner-fallback-v553.test.js`
+  (720p, salto sin qr_code, cambio a los 4 s, botón «Otro lector»).
+
 ## Sin publicar — Inventario por marca, miniaturas y «Copiar stock»
 
 - **Almacén → Inventario → Stock:** la lista se separa por marca (MANNOL primero,

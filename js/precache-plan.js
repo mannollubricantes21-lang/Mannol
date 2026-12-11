@@ -54,6 +54,7 @@ export const CORE_ASSETS = [
   // vendor y configuración: se cargan por URL, el grafo no los ve
   "js/supabase.js",
   "js/supabase-js.min.js", // v5.13.0: librería local (abre sin conexión)
+  "js/zxing.min.js", // v5.53.1: lector de respaldo del escáner, guardado al instalar (antes solo se guardaba al primer uso: sin conexión la primera vez no había respaldo)
   "js/supabase-config.js", // la config real (404 tolerado si no existe)
   "js/supabase-config.example.js",
   "js/github-config.example.js",
@@ -80,8 +81,11 @@ export const CORE_ASSETS = [
 // que no están en el core (calculado con el grafo de imports estáticos).
 // El reparto por rol sale de DRAWER_ITEMS y DRAWER_ADMIN_ITEMS
 // (js/views/dashboard.js) y de NAV_SECTIONS (admin.js). Los módulos que se
-// cargan con import dinámico en tiempo de USO (zxing.min.js del escáner,
-// warmup de db.js) no van acá: el SW los guarda al primer uso.
+// cargan con import dinámico en tiempo de USO (warmup de db.js) no van acá:
+// el SW los guarda al primer uso. EXCEPCIÓN v5.53.1: js/zxing.min.js SÍ va
+// en CORE_ASSETS (arriba): es el lector de respaldo del escáner y si solo
+// se guardara al primer uso, un teléfono sin conexión y con el lector nativo
+// roto se quedaba sin ningún lector la primera vez que escaneaba.
 export const ROLE_ASSETS = {
   // admin usa la app de vendedores (drawer) Y el panel admin.html
   admin: [

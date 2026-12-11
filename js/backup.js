@@ -10,12 +10,24 @@ import { saleVendorCommission, sellerModeOf } from "./seller-earnings.js";
 import { wholesaleConfigOf } from "./wholesale-config.js";
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+// v5.53.2: fecha/hora SIEMPRE en hora de La Habana, no en la hora local del
+// equipo que exporta. Antes usaba getHours()/getDate() locales: la misma
+// venta salía con horas distintas según la zona horaria del teléfono o la
+// computadora, y los tests solo pasaban en UTC (en esta VM, UTC-4, daban
+// 08:00 donde el test esperaba 12:00). En el teléfono de Yan no cambia
+// nada — La Habana ya era su hora local — pero la copia ya no depende del
+// equipo. hourCycle h23: la medianoche es 00:00, no 24:00.
+const havanaFmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Havana",
+  year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
 const fecha = (ms) => {
   const t = typeof ms === "number" ? ms : Date.parse(ms);
   if (!Number.isFinite(t)) return "";
-  const d = new Date(t);
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const parts = havanaFmt.formatToParts(new Date(t));
+  const get = (type) => parts.find((p) => p.type === type)?.value || "";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
 };
 const ESTADO = { COMPLETADA: "Completada", PENDIENTE: "Por confirmar", CANCELADA: "Cancelada" };
 

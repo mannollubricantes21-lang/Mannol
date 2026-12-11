@@ -9,7 +9,7 @@ import { subscribeSales, subscribeStock, listProducts, listWarehouses, listAllSt
 import { computeSellerEarnings, renderSellerEarningsCard, monthRange, saleVendorCommission, moneyPair, salesOfSeller } from "../seller-earnings.js";
 import { vendorRuleLabel } from "../vendor-rule.js";
 import { wholesaleShortages } from "../wholesale-config.js";
-import { computeClosureStats, closureDateKey, validateTransferRequest, buildClosureShareText, suggestRestock, buildRestockText, groupByBrand, buildStockShareText, computeCashCount, cashDiffLabel, CASH_CURRENCIES } from "../sales-stats.js";
+import { computeClosureStats, closureDateKey, rangeDayKeys, closureRangeLabel, MAX_CLOSURE_RANGE_DAYS, validateTransferRequest, buildClosureShareText, suggestRestock, buildRestockText, groupByBrand, buildStockShareText, computeCashCount, cashDiffLabel, CASH_CURRENCIES } from "../sales-stats.js";
 import { getPendingCount } from "../offline-sync.js";
 import { formatMoney, formatDate } from "../currency.js";
 import { sortOutOfStockLast } from "../catalog-facets.js";
@@ -75,6 +75,8 @@ export function mountWarehouseInterior(container, navigate) {
   let editFloat = false;
   // v5.51.28: caja de un día anterior (para cerrar días atrasados). "" = hoy.
   let closureDay = "";
+  // v5.53.0: cierre por RANGO de fechas { from, to } (YYYY-MM-DD). null = un día.
+  let closureRange = null;
   let daySales = null;      // ventas de ese día (consulta propia, completa)
   let daySalesFor = null;
   const floatKey = (k) => `mannol-fondo-${warehouse?.id}-${k}`;
@@ -294,19 +296,35 @@ export function mountWarehouseInterior(container, navigate) {
     // v5.5.0: cierre de caja — siempre del DÍA, independiente del período elegido
     // v5.51.28: «todayKey» es el día de la caja que se está viendo: hoy, o el día
     // atrasado que se eligió arriba de la caja.
+    // v5.53.0: o un RANGO de días: las ventas, el fondo y el conteo se calculan
+    // sobre todo el período, y al cerrar se guarda UN cierre por día (la tabla
+    // daily_closures es de un día por fila: así cada día queda en el historial
+    // y en «Últimos cierres», sin cambiar la base de datos).
     const realTodayKey = closureDateKey(Date.now());
-    const todayKey = closureDay || realTodayKey;
-    const isOtherDay = todayKey !== realTodayKey;
-    const [dY, dM, dD] = todayKey.split("-").map(Number);
+    const isRange = !!closureRange;
+    const rangeKeys = isRange ? rangeDayKeys(closureRange.from, closureRange.to) : [];
+    const rangeKey = isRange ? `${closureRange.from}|${closureRange.to}` : "";
+    const rangeLabel = isRange ? closureRangeLabel(closureRange.from, closureRange.to) : "";
+    const todayKey = isRange ? closureRange.to : (closureDay || realTodayKey);
+    const isOtherDay = isRange || todayKey !== realTodayKey;
+    const [dY, dM, dD] = (isRange ? closureRange.from : todayKey).split("-").map(Number);
     const todayFrom = new Date(dY, dM - 1, dD).getTime();
-    const todayTo = new Date(dY, dM - 1, dD + 1).getTime();
-    const dayPool = isOtherDay && daySales && daySalesFor === todayKey ? daySales : allSales;
+    const [eY, eM, eD] = (isRange ? closureRange.to : todayKey).split("-").map(Number);
+    const todayTo = new Date(eY, eM - 1, eD + 1).getTime();
+    const dayPool = daySales && daySalesFor === (isRange ? rangeKey : todayKey) ? daySales : allSales;
     const todayStats = computeClosureStats(dayPool, { fromMs: todayFrom, toMs: todayTo });
-    const dayLabel = isOtherDay ? todayKey : "hoy";
+    const dayLabel = isRange ? rangeLabel : (isOtherDay ? todayKey : "hoy");
     // v5.24.0: un registro del día puede ser solo la APERTURA (closed = false)
-    const todayRow = recentClosures.find((c) => c.closureDate === todayKey) || null;
-    const todayClosed = todayRow && todayRow.closed !== false ? todayRow : null;
-    const openingFloat = (todayRow && todayRow.openingFloat) || readLocalFloat(todayKey) || null;
+    // En rango: el fondo es el del PRIMER día y lo contado, el del ÚLTIMO.
+    const floatDayKey = isRange ? closureRange.from : todayKey;
+    const countDayKey = isRange ? closureRange.to : todayKey;
+    const todayRow = recentClosures.find((c) => c.closureDate === (isRange ? countDayKey : todayKey)) || null;
+    const floatRow = recentClosures.find((c) => c.closureDate === floatDayKey) || null;
+    const todayClosed = isRange
+      ? (rangeKeys.length && rangeKeys.every((k) => { const r = recentClosures.find((c) => c.closureDate === k); return r && r.closed !== false; }) ? todayRow : null)
+      : (todayRow && todayRow.closed !== false ? todayRow : null);
+    const rangeClosedCount = isRange ? rangeKeys.filter((k) => { const r = recentClosures.find((c) => c.closureDate === k); return r && r.closed !== false; }).length : 0;
+    const openingFloat = (floatRow && floatRow.openingFloat) || readLocalFloat(floatDayKey) || null;
     if (todayRow && todayRow.id !== cashLoadedFor) {
       cashLoadedFor = todayRow.id;
       if (todayRow.countedCash) cashCount = { USD: "", MN: "", EUR: "", ...Object.fromEntries(Object.entries(todayRow.countedCash).map(([k, v]) => [k, String(v)])) };
@@ -413,25 +431,47 @@ export function mountWarehouseInterior(container, navigate) {
             <h3 class="card-title flex items-center gap-1">${icon("receipt", 14)} Caja de ${dayLabel}</h3>
             ${todayClosed
               ? `<span class="badge badge-accent" style="font-size:0.625rem">Cerrada · ${esc(todayClosed.createdByName || '')}</span>`
-              : openingFloat
-                ? `<span class="badge badge-warning" style="font-size:0.625rem">Abierta · falta cerrar</span>`
-                : `<span class="badge" style="font-size:0.625rem">Sin abrir</span>`}
+              : isRange && rangeClosedCount > 0
+                ? `<span class="badge badge-warning" style="font-size:0.625rem">Cerrada ${rangeClosedCount}/${rangeKeys.length} días · falta cerrar</span>`
+                : openingFloat
+                  ? `<span class="badge badge-warning" style="font-size:0.625rem">Abierta · falta cerrar</span>`
+                  : `<span class="badge" style="font-size:0.625rem">Sin abrir</span>`}
           </div>
           <div class="card-content cash-card" style="padding:0.625rem 0.75rem;display:flex;flex-direction:column;gap:0.75rem">
 
             <!-- v5.51.28: elegir el día de la caja (para cerrar días atrasados) -->
+            <!-- v5.53.0: o un RANGO de días (de ___ a ___): se cierra el período
+                 entero y se guarda un cierre por día, para que cada día quede
+                 en el historial. Máximo ${MAX_CLOSURE_RANGE_DAYS} días. -->
             <div class="cash-block">
-              <label class="label label-xs" for="cash-day-input">Día de la caja</label>
+              <div class="seg-group" role="group" aria-label="Período de la caja">
+                <button type="button" class="seg ${!isRange ? 'seg-on' : ''}" data-cash-mode="day">Un día</button>
+                <button type="button" class="seg ${isRange ? 'seg-on' : ''}" data-cash-mode="range">Varios días</button>
+              </div>
+              ${!isRange ? `
+              <label class="label label-xs" for="cash-day-input" style="margin-top:0.5rem">Día de la caja</label>
               <div style="display:flex;gap:0.5rem;align-items:center">
                 <input class="input" type="date" id="cash-day-input" value="${esc(todayKey)}" max="${esc(realTodayKey)}" style="flex:1" />
                 ${isOtherDay ? `<button type="button" class="btn btn-outline btn-sm" id="cash-day-today">Hoy</button>` : ""}
               </div>
               ${isOtherDay ? `<p class="text-xs mt-1" style="color:var(--warning);font-weight:600">⚠ Estás en la caja del ${esc(todayKey)}, no la de hoy.</p>` : ""}
+              ` : `
+              <div style="display:flex;gap:0.5rem;align-items:flex-end;margin-top:0.5rem">
+                <label class="label label-xs" style="flex:1">Desde
+                  <input class="input" type="date" id="cash-range-from" value="${esc(closureRange.from)}" max="${esc(realTodayKey)}" style="width:100%" />
+                </label>
+                <label class="label label-xs" style="flex:1">Hasta
+                  <input class="input" type="date" id="cash-range-to" value="${esc(closureRange.to)}" max="${esc(realTodayKey)}" style="width:100%" />
+                </label>
+                <button type="button" class="btn btn-outline btn-sm" id="cash-day-today">Hoy</button>
+              </div>
+              <p class="text-xs mt-1" style="color:var(--warning);font-weight:600">⚠ Estás en la caja ${esc(rangeLabel)} (${rangeKeys.length} día${rangeKeys.length === 1 ? "" : "s"}), no la de hoy. El fondo es el del primer día y el conteo, el del último.</p>
+              `}
             </div>
 
             <!-- 1 · Fondo inicial -->
             <div class="cash-block">
-              <div class="cash-title"><span class="sale-step-n">1</span> Fondo con el que empieza el día</div>
+              <div class="cash-title"><span class="sale-step-n">1</span> ${isRange ? "Fondo con el que empieza el primer día" : "Fondo con el que empieza el día"}</div>
               ${openingFloat && !editFloat ? `
                 <div class="cash-float">
                   <strong>${esc(floatText)}</strong>
@@ -451,7 +491,7 @@ export function mountWarehouseInterior(container, navigate) {
 
             <!-- 2 · Ventas del día -->
             <div class="cash-block">
-              <div class="cash-title"><span class="sale-step-n">2</span> Ventas de hoy</div>
+              <div class="cash-title"><span class="sale-step-n">2</span> ${isRange ? "Ventas del período" : "Ventas de hoy"}</div>
               <div class="cash-total"><span>${todayStats.salesCount} venta${todayStats.salesCount === 1 ? "" : "s"} · ${todayStats.unitsSold} u</span><strong>${formatMoney(todayStats.totalUSD, "USD")}</strong></div>
               ${Object.entries(todayStats.byCurrency).filter(([_, v]) => v.count > 0).map(([curr, d]) => `
                 <div class="cash-line"><span class="text-muted">${curr === "TRANSFERENCIA" ? "Transferencia (a tarjeta)" : esc(curr)} · ${d.count} venta(s)</span><strong>${formatMoney(d.amount, curr === "TRANSFERENCIA" ? "USD" : curr)}</strong></div>
@@ -792,14 +832,42 @@ export function mountWarehouseInterior(container, navigate) {
     });
 
     // v5.51.28: cambiar el día de la caja
-    const goToDay = (key) => {
-      closureDay = key && key !== realTodayKey ? key : "";
+    // v5.53.0: cambiar el RANGO de la caja (de ___ a ___). Al cambiar de modo
+    // se limpia el otro, para que nunca queden día y rango a la vez.
+    const resetCashInputs = () => {
       cashCount = { USD: "", MN: "", EUR: "" };
       cashNote = "";
       cashLoadedFor = null;
       editFloat = false;
       daySales = null;
       daySalesFor = null;
+    };
+    const goToRange = (from, to) => {
+      const keys = rangeDayKeys(from, to);
+      if (!keys.length) {
+        toast(`Elige un período válido: desde no mayor que hasta, y máximo ${MAX_CLOSURE_RANGE_DAYS} días`, "error");
+        return false;
+      }
+      if (to > realTodayKey) {
+        toast("El período no puede pasar de hoy", "error");
+        return false;
+      }
+      closureRange = { from, to };
+      closureDay = "";
+      resetCashInputs();
+      const [y, m, d] = from.split("-").map(Number);
+      const [ey, em, ed] = to.split("-").map(Number);
+      const wanted = `${from}|${to}`;
+      listSalesInRange({ warehouseId: warehouse.id, from: new Date(y, m - 1, d).getTime(), to: new Date(ey, em - 1, ed + 1).getTime() })
+        .then((list) => { if (closureRange && `${closureRange.from}|${closureRange.to}` === wanted && list) { daySales = list; daySalesFor = wanted; render(); } })
+        .catch(() => {});
+      render();
+      return true;
+    };
+    const goToDay = (key) => {
+      closureRange = null;
+      closureDay = key && key !== realTodayKey ? key : "";
+      resetCashInputs();
       if (closureDay) {
         const [y, m, d] = closureDay.split("-").map(Number);
         const wanted = closureDay;
@@ -819,10 +887,69 @@ export function mountWarehouseInterior(container, navigate) {
       goToDay(v);
     });
     container.querySelector("#cash-day-today")?.addEventListener("click", () => goToDay(""));
+    container.querySelectorAll("[data-cash-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.cashMode === "range") {
+          // Arranca en los últimos 7 días (o menos, si hoy es antes).
+          const to = realTodayKey;
+          const [y, m, d] = to.split("-").map(Number);
+          const from = closureDateKey(new Date(y, m - 1, d - 6).getTime());
+          goToRange(from, to);
+        } else {
+          goToDay("");
+        }
+      });
+    });
+    const onRangeChange = () => {
+      const from = container.querySelector("#cash-range-from")?.value || "";
+      const to = container.querySelector("#cash-range-to")?.value || "";
+      if (!from || !to) return;
+      goToRange(from, to);
+    };
+    container.querySelector("#cash-range-from")?.addEventListener("change", onRangeChange);
+    container.querySelector("#cash-range-to")?.addEventListener("change", onRangeChange);
 
     // v5.24.0: caja del día — fondo, conteo y cierre
+    // v5.53.0: en rango se guarda UN cierre por día (la tabla es diaria):
+    // cada día con sus propias ventas; el fondo solo el primer día y lo
+    // contado / la diferencia solo el último (que es cuando se contó la caja).
+    // Abrir la caja (closed: false) en rango solo abre el primer día.
     const saveClosure = async (extra) => {
       const user = store.getState().currentUser;
+      if (isRange && rangeKeys.length) {
+        const days = extra.closed === false ? [rangeKeys[0]] : rangeKeys;
+        let lastRes = null;
+        let anyUpdated = false;
+        let anyMissing = false;
+        for (let i = 0; i < days.length; i++) {
+          const day = days[i];
+          const [y, m, d] = day.split("-").map(Number);
+          const dayStats = computeClosureStats(dayPool, { fromMs: new Date(y, m - 1, d).getTime(), toMs: new Date(y, m - 1, d + 1).getTime() });
+          const isFirst = day === rangeKeys[0];
+          const isLast = day === rangeKeys[rangeKeys.length - 1];
+          const dayExtra = { ...extra };
+          if (!isFirst) { delete dayExtra.openingFloat; delete dayExtra.openedAt; delete dayExtra.openedByName; }
+          if (!isLast) { delete dayExtra.countedCash; delete dayExtra.cashDifference; }
+          if (isLast && extra.closed !== false) dayExtra.cashNote = dayExtra.cashNote ? `Cierre ${rangeLabel}. ${dayExtra.cashNote}` : `Cierre ${rangeLabel}.`;
+          const res = await saveDailyClosure({
+            warehouseId: warehouse.id,
+            warehouseCode: warehouse.code,
+            warehouseName: warehouse.name,
+            dateKey: day,
+            stats: dayStats,
+            user,
+            ...dayExtra,
+          });
+          lastRes = res;
+          if (res?.updated) anyUpdated = true;
+          if (res?.missingColumns) anyMissing = true;
+        }
+        if (anyMissing) {
+          toast("Guardado sin el fondo/arqueo: el administrador debe ejecutar el SQL de caja v5.24 en Supabase", "warning", 7000);
+        }
+        recentClosures = await listDailyClosures({ warehouseId: warehouse.id, limit: 60 }).catch(() => recentClosures);
+        return { ...(lastRes || {}), updated: anyUpdated, rangeDays: days.length };
+      }
       const res = await saveDailyClosure({
         warehouseId: warehouse.id,
         warehouseCode: warehouse.code,
@@ -845,7 +972,7 @@ export function mountWarehouseInterior(container, navigate) {
         const v = parseFloat(inp.value);
         if (v > 0) float[inp.dataset.float] = Math.round(v * 100) / 100;
       });
-      try { localStorage.setItem(floatKey(todayKey), JSON.stringify(float)); } catch {}
+      try { localStorage.setItem(floatKey(floatDayKey), JSON.stringify(float)); } catch {}
       const user = store.getState().currentUser;
       try {
         await saveClosure({ openingFloat: float, openedAt: Date.now(), openedByName: user?.displayName || null, closed: false });
@@ -880,6 +1007,7 @@ export function mountWarehouseInterior(container, navigate) {
         const resumen = live.rows.filter((r) => r.hasCount).map((r) => `${r.currency}: ${cashDiffLabel(r, formatMoney)}`).join(" · ");
         const msg = (todayClosed ? `¿Actualizar el cierre de ${dayLabel}?` : `¿Cerrar la caja de ${dayLabel}?`) +
           ` ${todayStats.salesCount} venta(s) · ${formatMoney(todayStats.totalUSD, "USD")}` +
+          (isRange ? `<br>Se guardan ${rangeKeys.length} cierre(s), uno por día, para que cada día quede en el historial.` : "") +
           (resumen ? `<br><strong>${esc(resumen)}</strong>` : "<br>No contaste el efectivo (puedes cerrar igual).") +
           (live.anyDiff && !cashNote.trim() ? "<br><span style=\"color:var(--warning)\">Hay diferencia: conviene anotar el motivo.</span>" : "");
         confirmDialog(msg, async () => {
@@ -891,7 +1019,7 @@ export function mountWarehouseInterior(container, navigate) {
               cashNote: cashNote.trim() || null,
               closed: true,
             });
-            toast(res && res.updated ? `Cierre de ${dayLabel} actualizado` : "Caja cerrada", "success");
+            toast(isRange ? `Caja cerrada ${rangeLabel} (${res?.rangeDays || rangeKeys.length} día(s))` : (res && res.updated ? `Cierre de ${dayLabel} actualizado` : "Caja cerrada"), "success");
             closuresOpen = true;
             render();
           } catch (err) {
@@ -910,6 +1038,7 @@ export function mountWarehouseInterior(container, navigate) {
       fmt: formatMoney,
       cash: computeCashCount({ stats: todayStats, opening: openingFloat || {}, counted: cashCount }),
       note: cashNote.trim(),
+      rangeLabel: isRange ? rangeLabel : "",
     });
     container.querySelector("#share-closure-wa")?.addEventListener("click", () => openWhatsApp(closureText()));
     // Copiar TODO el stock disponible (qty > 0) por marca; ignora búsqueda y filtros de la lista

@@ -1,5 +1,18 @@
 // =====================================================
 // MANNOL POS — Escáner de códigos de barras con la cámara (v5.10.0)
+// v5.53.0: un teléfono que escaneaba bien dejó de leer los QR y otro sí.
+// Causa probable en el código: el lector nativo (BarcodeDetector) era la
+// ÚNICA opción mientras existiera — si en ese teléfono el lector nativo
+// deja de devolver códigos (sin qr_code entre sus formatos, ML Kit roto o
+// Chrome actualizado), la cámara se quedaba abierta sin leer nada y ZXing
+// nunca se intentaba. Además la v5.50.0 subió la cámara a 1080p, que en
+// teléfonos flojos enfoca peor y le cuesta más al respaldo. Arreglo:
+// 1) cámara de vuelta a 720p (ideal, lo que funcionaba antes de v5.50.0);
+// 2) si el nativo no trae qr_code, se salta directo a ZXing;
+// 3) si el nativo no lee nada en 4 s, cambia SOLO al respaldo ZXing;
+// 4) botón «Otro lector» para cambiar de motor a mano sin cerrar;
+// 5) el reintento con imagen invertida de ZXing solo cada 3 fotogramas
+// (antes en todos: el doble de trabajo por fotograma en el teléfono lento).
 // v5.49.3: es un <dialog> nativo mostrado con showModal() — los modales de la
 // app (ui.js showModal) viven en la «top layer» del navegador, POR ENCIMA de
 // cualquier z-index, así que un <div> nunca podía quedar delante y el lector
@@ -11,8 +24,10 @@
 //   1) Lector nativo del teléfono (BarcodeDetector — Chrome en Android):
 //      sin descargas, rápido y sin conexión.
 //   2) Respaldo ZXing (js/zxing.min.js, licencia MIT) que se carga SOLO si el
-//      navegador no trae lector nativo (iPhone, algunos Android). El service
-//      worker lo guarda en caché la primera vez → después funciona offline.
+//      navegador no trae lector nativo (iPhone, algunos Android). v5.53.1: va
+//      en el precache de instalación (CORE_ASSETS), así que también está
+//      guardado sin conexión desde la primera vez — antes solo se guardaba
+//      al primer uso y sin internet no había respaldo.
 //   3) Siempre se puede escribir el código a mano (botón "Escribir código").
 //
 // Uso:
@@ -34,6 +49,8 @@ import { icon, esc } from "./ui.js";
 const NATIVE_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf", "qr_code"];
 const SAME_CODE_PAUSE_MS = 1800; // no repetir el mismo código mientras sigue delante de la cámara
 const FRAME_INTERVAL_MS = 110;   // ~9 lecturas por segundo como máximo
+const NATIVE_NO_DETECT_SWITCH_MS = 4000; // sin lectura con el nativo → probar ZXing
+const ZXING_INVERT_EVERY = 3; // imagen invertida solo cada N fotogramas (CPU)
 
 let zxingPromise = null;
 
@@ -65,28 +82,32 @@ function loadZXing() {
   return zxingPromise;
 }
 
-async function createEngine() {
-  // 1) Nativo
-  if ("BarcodeDetector" in window) {
-    try {
-      const supported = await window.BarcodeDetector.getSupportedFormats();
-      const formats = NATIVE_FORMATS.filter((f) => supported.includes(f));
-      if (formats.length) {
-        const detector = new window.BarcodeDetector({ formats });
-        return {
-          name: "nativo",
-          async detect(video) {
-            const codes = await detector.detect(video);
-            const c = codes.find((x) => x && x.rawValue);
-            return c ? { text: c.rawValue, format: c.format } : null;
-          },
-        };
-      }
-    } catch {
-      /* sin formatos (p. ej. Android sin Google Play) → ZXing */
-    }
+async function createNativeEngine() {
+  // 1) Nativo — solo si trae qr_code: los códigos de los productos son QR
+  // y un nativo sin qr_code nunca los leería (pero antes se quedaba como
+  // único motor y el escáner parecía «muerto» en ese teléfono).
+  if (!("BarcodeDetector" in window)) return null;
+  try {
+    const supported = await window.BarcodeDetector.getSupportedFormats();
+    if (!supported.includes("qr_code")) return null;
+    const formats = NATIVE_FORMATS.filter((f) => supported.includes(f));
+    if (!formats.length) return null;
+    const detector = new window.BarcodeDetector({ formats });
+    return {
+      name: "nativo",
+      kind: "native",
+      async detect(video) {
+        const codes = await detector.detect(video);
+        const c = codes.find((x) => x && x.rawValue);
+        return c ? { text: c.rawValue, format: c.format } : null;
+      },
+    };
+  } catch {
+    return null; // sin formatos (p. ej. Android sin Google Play) → ZXing
   }
+}
 
+async function createZXingEngine() {
   // 2) ZXing
   const ZX = await loadZXing();
   const F = ZX.BarcodeFormat;
@@ -100,6 +121,7 @@ async function createEngine() {
 
   return {
     name: "zxing",
+    kind: "zxing",
     async detect(video, frameNo) {
       const vw = video.videoWidth;
       const vh = video.videoHeight;
@@ -134,6 +156,9 @@ async function createEngine() {
         // fondo oscuro (etiquetas negras de aceites, códigos grabados) fallan en
         // la pasada normal y así salen a la primera. El lector nativo de Android
         // ya maneja estos casos; es el respaldo ZXing quien lo necesitaba.
+        // v5.53.0: solo cada N fotogramas — en todos duplicaba el trabajo y en
+        // el teléfono lento dejaba el escáner sin aire para leer.
+        if (frameNo % ZXING_INVERT_EVERY !== 0) return null;
         try {
           for (let j = 0; j < lum.length; j++) lum[j] = 255 - lum[j];
           return decode(lum);
@@ -143,6 +168,10 @@ async function createEngine() {
       }
     },
   };
+}
+
+async function createEngine() {
+  return (await createNativeEngine()) || (await createZXingEngine());
 }
 
 /**
@@ -167,6 +196,12 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
   let lastAt = 0;
   let okCount = 0;
   let torchOn = false;
+  // v5.53.0: qué motor está leyendo y desde cuándo no lee nada (para el
+  // cambio automático al respaldo cuando el nativo se queda mudo).
+  let engineReadyAt = 0;
+  let lastDetectAt = 0;
+  let autoSwitched = false;
+  let switching = false;
 
   // Sonido de confirmación: el AudioContext se crea dentro del toque que abre el escáner
   let audio = null;
@@ -197,6 +232,7 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
       </form>
       <div class="scanner-actions">
         <button type="button" class="scanner-btn scanner-torch" hidden aria-pressed="false">${icon("flashlight", 18)}<span>Linterna</span></button>
+        <button type="button" class="scanner-btn scanner-engine" title="Si este teléfono no lee, prueba con el otro lector">${icon("refresh", 18)}<span>Otro lector</span></button>
         <button type="button" class="scanner-btn scanner-type">${icon("keyboard", 18)}<span>Escribir código</span></button>
         ${continuous ? `<button type="button" class="scanner-btn scanner-done">${icon("check", 18)}<span>Listo</span></button>` : ""}
       </div>
@@ -280,15 +316,53 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
     }
   }
 
+  // Cambia de motor sin cerrar la cámara. Devuelve false si no se pudo.
+  async function switchEngine() {
+    if (stopped || switching || !stream) return false;
+    switching = true;
+    const wantZxing = engine?.kind !== "zxing";
+    setStatus(wantZxing ? "Cambiando al lector de respaldo…" : "Cambiando al lector del teléfono…");
+    try {
+      const next = wantZxing ? await createZXingEngine() : await createNativeEngine();
+      if (!next) {
+        // El otro motor no está disponible en este teléfono: quedarse con el actual.
+        setStatus(engine ? `${hint} · lector ${engine.name}` : hint);
+        return false;
+      }
+      engine = next;
+      overlay.dataset.engine = engine.name;
+      engineReadyAt = Date.now();
+      lastDetectAt = engineReadyAt;
+      setStatus(`${hint} · lector ${engine.name}`);
+      return true;
+    } catch {
+      setStatus("No se pudo cambiar de lector. Escribe el código.", "error");
+      showManual(false);
+      return false;
+    } finally {
+      switching = false;
+    }
+  }
+
   async function tick() {
     if (stopped) return;
     if (!busy && engine && video.readyState >= 2) {
       busy = true;
       try {
         const res = await engine.detect(video, frameNo++);
-        if (res && res.text) await handle(res.text, res.format, "camera");
+        if (res && res.text) {
+          lastDetectAt = Date.now();
+          await handle(res.text, res.format, "camera");
+        }
       } catch {}
       busy = false;
+    }
+    // v5.53.0: el nativo se quedó mudo (cámara abierta, nada leído en 4 s)
+    // → probar solo el respaldo ZXing en vez de dejar el escáner muerto.
+    if (!stopped && !autoSwitched && engine?.kind === "native" && engineReadyAt &&
+        Date.now() - engineReadyAt > NATIVE_NO_DETECT_SWITCH_MS && Date.now() - lastDetectAt > NATIVE_NO_DETECT_SWITCH_MS) {
+      autoSwitched = true;
+      await switchEngine();
     }
     if (!stopped) timer = setTimeout(tick, FRAME_INTERVAL_MS);
   }
@@ -340,6 +414,7 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
     input.value = "";
     handle(value, "manual", "manual");
   });
+  $(".scanner-engine").addEventListener("click", () => { switchEngine(); });
   torchBtn.addEventListener("click", async () => {
     const track = stream?.getVideoTracks?.()[0];
     if (!track) return;
@@ -361,10 +436,11 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        // v5.50.0: pedir 1080p (antes 720p) — códigos más nítidos y lectura a
-        // más distancia. `ideal` (nunca `exact`): si la cámara no lo da, baja
-        // a lo que pueda sin fallar.
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        // v5.53.0: de vuelta a 720p (ideal, nunca `exact`). La v5.50.0 subió
+        // a 1080p para leer a más distancia, pero en el teléfono que dejó de
+        // leer el enfoque a 1080p es peor y el respaldo ZXing va más lento
+        // con fotogramas más grandes. 720p es lo que funcionaba antes.
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
       });
     } catch (err) {
       const name = err?.name || "";
@@ -398,13 +474,15 @@ export function openScanner({ title = "Escanear código", hint = "Apunta al cód
     try {
       engine = await createEngine();
     } catch {
-      setStatus("El lector necesita conexión la primera vez. Escribe el código o inténtalo con internet.", "error");
+      setStatus("No se pudo cargar el lector de respaldo. Escribe el código o inténtalo con internet.", "error");
       showManual(false);
       return;
     }
     if (stopped) return;
     overlay.dataset.engine = engine.name;
-    setStatus(hint);
+    engineReadyAt = Date.now();
+    lastDetectAt = engineReadyAt;
+    setStatus(`${hint} · lector ${engine.name}`);
     tick();
   })();
 

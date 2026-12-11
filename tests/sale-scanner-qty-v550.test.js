@@ -54,8 +54,11 @@ describe("v5.50.0: cantidad del escáner de venta", () => {
     expect(salesSrc).toContain("(existing ? existing.quantity : 0) + qty > stockQty");
   });
 
-  it("calidad de lectura: cámara 1080p, foco continuo y reintento de código invertido", () => {
-    expect(scannerSrc).toContain("width: { ideal: 1920 }, height: { ideal: 1080 }");
+  // v5.53.0: la cámara vuelve a 720p — la v5.50.0 la subió a 1080p y en el
+  // teléfono que dejó de leer los QR el enfoque a 1080p es peor y ZXing va
+  // más lento. El reintento invertido sigue, pero solo cada 3 fotogramas.
+  it("calidad de lectura: cámara 720p, foco continuo y reintento de código invertido", () => {
+    expect(scannerSrc).toContain("width: { ideal: 1280 }, height: { ideal: 720 }");
     expect(scannerSrc).toContain('focusMode: "continuous"');
     expect(scannerSrc).toContain("255 - lum[j]"); // pasada invertida en ZXing
     expect(scannerSrc).toContain("1000 / cw"); // más detalle que el tope anterior (800)

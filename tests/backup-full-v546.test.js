@@ -83,7 +83,9 @@ describe("copia de seguridad con esquema completo (v5.46)", () => {
 
   it("tasas y config de tasas (sin api_token)", () => {
     const sh = buildBackupSheets(data);
-    expect(sheet(sh, "Tasas").rows[1]).toEqual(["USD", 1, "api", "2026-11-30 12:00"]);
+    // v5.53.2: las horas del Excel son de La Habana (UTC-5 en noviembre),
+    // no UTC ni la hora local del equipo: 12:00 UTC = 07:00 en La Habana.
+    expect(sheet(sh, "Tasas").rows[1]).toEqual(["USD", 1, "api", "2026-11-30 07:00"]);
     const cfg = sheet(sh, "Config tasas").rows[1];
     expect(cfg[0]).toBe("FIXED");
     expect(cfg[1]).toBe(10);
@@ -107,16 +109,32 @@ describe("copia de seguridad con esquema completo (v5.46)", () => {
     const traspaso = sheet(sh, "Traspasos").rows[1];
     expect(traspaso.slice(2, 8)).toEqual([6, "Víbora", "Centro", "COMPLETADO", "Luis", "Ana"]);
     const sol = sheet(sh, "Solicitudes traspaso").rows[1];
-    expect(sol.slice(2, 9)).toEqual([4, "Centro", "Víbora", "PENDIENTE", "Ana", "", "2026-11-30 08:00"]);
+    expect(sol.slice(2, 9)).toEqual([4, "Centro", "Víbora", "PENDIENTE", "Ana", "", "2026-11-30 03:00"]); // 08:00 UTC = 03:00 en La Habana
     expect(sol[9]).toBe("urgente");
   });
 
   it("pagos de gestores y vendedores con nombres", () => {
     const sh = buildBackupSheets(data);
-    expect(sheet(sh, "Pagos gestores").rows[1]).toEqual(["Ana", 2026, 10, "2026-11-28 15:00", "admin"]);
+    expect(sheet(sh, "Pagos gestores").rows[1]).toEqual(["Ana", 2026, 10, "2026-11-28 10:00", "admin"]); // 15:00 UTC = 10:00 en La Habana
     const pv = sheet(sh, "Pagos vendedores").rows[1];
     expect(pv[0]).toBe("Víbora");
     expect(pv[5]).toBe(12.5);
+  });
+
+  it("las fechas salen en hora de La Habana, no en UTC ni en la hora local del equipo", () => {
+    // v5.53.2: 05:00 UTC es la medianoche en La Habana (00:00, no 24:00) y
+    // 10:00 UTC son las 05:00. Si el formateo volviera a usar la hora local,
+    // este test fallaría en cualquier zona que no sea La Habana.
+    const sh = buildBackupSheets({
+      warehouses: [{ id: "w1", name: "Víbora", code: "VIB" }],
+      sales: [
+        { code: "V-1", createdAt: Date.UTC(2026, 10, 30, 5), warehouseId: "w1", status: "COMPLETADA", totalAmount: 10, currency: "USD", items: [] },
+        { code: "V-2", createdAt: Date.UTC(2026, 10, 29, 10), warehouseId: "w1", status: "COMPLETADA", totalAmount: 20, currency: "USD", items: [] },
+      ],
+    });
+    const ventas = sheet(sh, "Ventas").rows;
+    expect(ventas[1][1]).toBe("2026-11-29 05:00");
+    expect(ventas[2][1]).toBe("2026-11-30 00:00");
   });
 
   it("el Resumen cuenta el esquema nuevo", () => {
